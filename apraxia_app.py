@@ -969,6 +969,7 @@ class ApraxiaApp(tk.Tk):
             command=self._player_on_slider_moved,
         )
         self._player_slider.grid(row=1, column=0, sticky="ew", padx=6, pady=2)
+        self._player_slider.bind("<ButtonRelease-1>", self._on_slider_released)
 
         # ボタン行
         btn_row = tk.Frame(ctrl, bg=surface2)
@@ -1302,12 +1303,12 @@ class ApraxiaApp(tk.Tk):
 
     def _player_step(self, delta: int):
         """1 フレームずつ前後移動。"""
-        if self._player_cap is None:
+        if self._player_cap is None or self._player_seeking:
             return
         self._player_stop()
         target = max(0, min(self._player_total_frames - 1,
                             self._player_current_frame + delta))
-        self._player_seek_to(target)
+        self._player_seek_to_sequential(target)
 
     def _player_seek_to(self, frame_num: int):
         """指定フレームへシークして表示する。"""
@@ -1408,11 +1409,19 @@ class ApraxiaApp(tk.Tk):
         self._log_write(f"[逐次シーク] エラー: {err}")
 
     def _player_on_slider_moved(self, val):
-        """ユーザーがスライダーを操作したときのコールバック。"""
-        if self._player_slider_busy or self._player_cap is None:
+        """ユーザーがスライダーを操作したときのコールバック。ドラッグ中は粗いプレビュー。"""
+        if self._player_slider_busy or self._player_cap is None or self._player_seeking:
             return
         self._player_stop()
         self._player_seek_to(int(float(val)))
+
+    def _on_slider_released(self, event):
+        """スライダーのマウスボタンを離したときに正確シークを起動する。"""
+        if self._player_cap is None or self._player_seeking:
+            return
+        frame_num = max(0, min(self._player_total_frames - 1,
+                               int(round(float(self._player_slider.get())))))
+        self._player_seek_to_sequential(frame_num)
 
     # ──────────────────────────────────────────────────────────
     #  HEVC → H.264 自動変換（バックグラウンドスレッド内で呼ぶこと）
