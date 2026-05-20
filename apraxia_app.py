@@ -17,6 +17,7 @@ apraxia_app.py  —  Apraxia Analysis Desktop App
 
 from __future__ import annotations
 
+import bisect
 import csv
 import json
 import subprocess
@@ -307,7 +308,9 @@ class ApraxiaApp(tk.Tk):
         self._waveform_ax = None           # matplotlib Axes
         self._waveform_canvas = None       # FigureCanvasTkAgg
         self._waveform_cursor_line = None  # 縦線カーソル（Line2D）
-        self._waveform_time_arr: list = [] # time_s の値リスト
+        self._waveform_time_arr: list = []          # time_s の値リスト
+        self._waveform_frame_arr: list = []         # frame_idx の値リスト（time_arr と等長）
+        self._waveform_frame_to_time: dict = {}     # frame_idx → time_s の対応表
         self._waveform_loaded: bool = False
         self._waveform_col: str = ""       # 使用中の列名
 
@@ -1053,8 +1056,14 @@ class ApraxiaApp(tk.Tk):
         col = WAVEFORM_COL.get(task, "wrist_y_px_sm")
         self._waveform_col = col
 
+        # ロード失敗時は空のままになるよう先にリセット
+        self._waveform_frame_arr = []
+        self._waveform_frame_to_time = {}
+
         time_arr: list = []
         val_arr: list = []
+        frame_arr: list = []     # frame_idx の値リスト（time_arr と等長）
+        frame_to_time: dict = {} # frame_idx → time_s の対応表
         outlier_idx_set: set = set()
         try:
             with open(frames_csv_path, newline="", encoding="utf-8") as f:
@@ -1066,9 +1075,11 @@ class ApraxiaApp(tk.Tk):
                     self._waveform_loaded = False
                     return
                 has_outlier_flag = "outlier_flag" in headers
+                has_frame_idx = "frame_idx" in headers
                 for row in reader:
                     try:
                         t = float(row["time_s"])
+                        fidx = int(float(row["frame_idx"])) if has_frame_idx else None
                         is_outlier = (
                             has_outlier_flag
                             and int(float(row.get("outlier_flag", 0))) == 1
@@ -1080,6 +1091,9 @@ class ApraxiaApp(tk.Tk):
                             v = float(row[col])
                         time_arr.append(t)
                         val_arr.append(v)
+                        if fidx is not None:
+                            frame_arr.append(fidx)
+                            frame_to_time[fidx] = t
                     except (ValueError, TypeError):
                         continue
         except Exception as e:
@@ -1103,6 +1117,8 @@ class ApraxiaApp(tk.Tk):
             return
 
         self._waveform_time_arr = time_arr
+        self._waveform_frame_arr = frame_arr
+        self._waveform_frame_to_time = frame_to_time
 
         ax = self._waveform_ax
         ax.clear()
@@ -1129,7 +1145,11 @@ class ApraxiaApp(tk.Tk):
         """現在フレームに対応する時刻へ縦線カーソルを更新する（波形全体は再描画しない）。"""
         if not self._waveform_loaded or self._waveform_cursor_line is None:
             return
-        current_time = frame_num / self._player_fps if self._player_fps > 0 else 0.0
+        # frames.csv 由来の対応表があればそちらを優先し、なければ FPS による近似をフォールバックに使う
+        t = self._waveform_frame_to_time.get(frame_num)
+        current_time = t if t is not None else (
+            frame_num / self._player_fps if self._player_fps > 0 else 0.0
+        )
         self._waveform_cursor_line.set_xdata([current_time, current_time])
         self._waveform_canvas.draw_idle()
 
@@ -1143,11 +1163,23 @@ class ApraxiaApp(tk.Tk):
             return
         if event.xdata is None:
             return
-        if self._player_fps <= 0:
-            self._log_write("[波形クリック] FPS が不正のためシークできません。")
-            return
         self._player_stop()
-        frame_num = int(round(float(event.xdata) * self._player_fps))
+        # frames.csv 由来の対応表があれば time_s に最近傍の frame_idx を選ぶ
+        if self._waveform_time_arr and self._waveform_frame_arr:
+            idx = bisect.bisect_left(self._waveform_time_arr, event.xdata)
+            if idx >= len(self._waveform_time_arr):
+                idx = len(self._waveform_time_arr) - 1
+            elif idx > 0:
+                if (abs(self._waveform_time_arr[idx - 1] - event.xdata)
+                        < abs(self._waveform_time_arr[idx] - event.xdata)):
+                    idx -= 1
+            frame_num = self._waveform_frame_arr[idx]
+        else:
+            # フォールバック：FPS による近似計算
+            if self._player_fps <= 0:
+                self._log_write("[波形クリック] FPS が不正のためシークできません。")
+                return
+            frame_num = int(round(float(event.xdata) * self._player_fps))
         frame_num = max(0, min(self._player_total_frames - 1, frame_num))
         self._player_seek_to(frame_num)
 
