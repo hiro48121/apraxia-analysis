@@ -124,6 +124,32 @@ apraxia-analysis-main/
 
 `models/` フォルダに上記のファイル名で配置すると、アプリ起動時に自動でセットされます。
 
+### Windows 環境での注意事項（日本語パス制限）
+
+Windows 環境では、**日本語・全角文字を含むパスで OpenCV や MediaPipe の読み込みに失敗する**場合があります。
+
+以下のすべてを英数字のみのパスに配置してください：
+
+- アプリ本体（`apraxia_app.py` があるフォルダ）
+- 動画ファイル
+- `models/` フォルダ（モデルファイル）
+- 出力先フォルダ
+
+**推奨配置例：**
+
+```
+C:\apraxia-analysis\
+├── apraxia_app.py
+├── apraxia_analysis\
+├── models\
+│   ├── pose_landmarker_full.task
+│   └── hand_landmarker.task
+├── videos\       ← 動画はここに保存
+└── results\      ← 出力先フォルダ
+```
+
+日本語を含むパスが検出された場合は、解析開始時に「解析前チェック」で停止し、該当パスと対処方法を案内します。
+
 ---
 
 ## 使い方

@@ -46,6 +46,15 @@ CONFIG_PATH = Path.home() / ".apraxia_app_config.json"
 TASKS = ["hammer", "byebye", "comehere"]
 SIDES = ["Left", "Right"]
 
+
+def _has_non_ascii(path: str) -> bool:
+    """パス文字列に非ASCII文字（日本語・全角など）が含まれるか確認する。
+
+    日本語に限らず、Windowsのパスで問題になりやすい非ASCII文字全般を検出する。
+    空文字・None は False を返す。
+    """
+    return bool(path) and not str(path).isascii()
+
 # 波形連動表示で使用する列（タスクごとに既存 waveform PNG と同じ列を使用）
 WAVEFORM_COL = {
     "hammer":   "wrist_y_px_sm",
@@ -752,7 +761,7 @@ class ApraxiaApp(tk.Tk):
                                      f"Handモデルが見つかりません:\n{self._hand_model_var.get()}")
                 return
 
-        # ── Windows：非ASCIIパスの事前チェック ──
+        # ── Windows：非ASCIIパスの確認（解析前チェック通過後の二重確認） ──
         if sys.platform == "win32":
             checks = [
                 ("動画ファイル",   self._video_path),
@@ -762,15 +771,16 @@ class ApraxiaApp(tk.Tk):
             ]
             if task in ("byebye", "comehere"):
                 checks.append(("Handモデル", self._hand_model_var.get()))
-            problem = [f"・{label}:\n  {path}"
-                       for label, path in checks if path and not path.isascii()]
+            problem = [(lbl, p) for lbl, p in checks if _has_non_ascii(p)]
             if problem:
+                detail = "\n".join(f"・{lbl}：{p}" for lbl, p in problem)
                 messagebox.showerror(
-                    "パスエラー",
-                    "以下のパスに日本語や全角文字が含まれています。\n"
-                    "Windows環境ではMediaPipeが正しく動作しない場合があります。\n\n"
-                    + "\n".join(problem) +
-                    "\n\n英数字のみのパスに変更してから再度お試しください。"
+                    "パスエラー（Windowsパス制限）",
+                    "以下のパスに日本語または全角文字が含まれています。\n"
+                    "Windows環境ではOpenCVやMediaPipeの読み込みに失敗する可能性があります。\n\n"
+                    + detail +
+                    "\n\nアプリ本体・動画・modelsフォルダ・出力先を\n"
+                    "C:\\apraxia-analysis など英数字のみのパスへ移動してください。"
                 )
                 return
 
@@ -1962,18 +1972,33 @@ class ApraxiaApp(tk.Tk):
         ]
         if task in ("byebye", "comehere") and self._hand_model_var.get():
             path_checks.append(("Handモデル", self._hand_model_var.get()))
-        problem = [(lbl, p) for lbl, p in path_checks if p and not p.isascii()]
+        problem = [(lbl, p) for lbl, p in path_checks if _has_non_ascii(p)]
         if not problem:
             results.append({"status": "ok",
                             "message": "✅ 日本語・全角パス：なし"})
         elif sys.platform == "win32":
-            detail = "、".join(lbl for lbl, _ in problem)
+            for lbl, p in problem:
+                results.append({"status": "stop",
+                                "message": (
+                                    f"❌ 日本語・全角パス：{lbl}に日本語または全角文字が含まれています\n"
+                                    f"  → {p}"
+                                )})
             results.append({"status": "stop",
-                            "message": f"❌ 日本語・全角パス：WindowsではMediaPipeが読み込めない可能性があります（{detail}）"})
+                            "message": (
+                                "❌ 解析停止（Windowsパス制限）：OpenCVおよびMediaPipeは"
+                                "日本語・全角文字を含むパスで\n"
+                                "動画・モデルの読み込みに失敗する可能性があります。\n"
+                                "アプリ本体・動画・modelsフォルダ・出力先を\n"
+                                "C:\\apraxia-analysis など英数字のみのパスへ移動してください。"
+                            )})
         else:
-            detail = "、".join(lbl for lbl, _ in problem)
-            results.append({"status": "warn",
-                            "message": f"⚠️ 日本語・全角パス：macOSでは注意扱いです（{detail}）"})
+            for lbl, p in problem:
+                results.append({"status": "warn",
+                                "message": (
+                                    f"⚠️ 日本語・全角パス：{lbl}に非ASCII文字が含まれています"
+                                    f"（macOSでは通常は動作しますが念のご確認ください）\n"
+                                    f"  → {p}"
+                                )})
 
         # ── 9. Cueフレーム ──
         try:
