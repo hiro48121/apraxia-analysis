@@ -1311,7 +1311,13 @@ class ApraxiaApp(tk.Tk):
         self._player_cap.set(cv2.CAP_PROP_POS_FRAMES, frame_num)
         ret, frame = self._player_cap.read()
         if ret:
-            self._player_current_frame = frame_num
+            # cap.read() 後の POS_FRAMES は「次に読むフレーム番号」なので -1 で実フレームを得る
+            # H.264 等では cap.set(N) が I フレームに丸められるため actual_frame ≠ frame_num になりうる
+            _raw = int(self._player_cap.get(cv2.CAP_PROP_POS_FRAMES)) - 1
+            actual_frame = (
+                _raw if 0 <= _raw < self._player_total_frames else frame_num
+            )
+            self._player_current_frame = actual_frame
             pw = max(200, self._preview_frame.winfo_width() - 20)
             ph = max(150, self._preview_frame.winfo_height() - 60)
             fh, fw = frame.shape[:2]
@@ -1323,10 +1329,10 @@ class ApraxiaApp(tk.Tk):
             )
             self._display_frame_preview(small_rgb)
             self._player_slider_busy = True
-            self._player_slider.set(frame_num)
+            self._player_slider.set(actual_frame)
             self._player_slider_busy = False
             self._player_update_info()
-            self._update_waveform_cursor(frame_num)
+            self._update_waveform_cursor(actual_frame)
 
     def _player_on_slider_moved(self, val):
         """ユーザーがスライダーを操作したときのコールバック。"""
