@@ -302,6 +302,8 @@ class ApraxiaApp(tk.Tk):
         self._player_playing: bool = False
         self._player_after_id = None
         self._player_slider_busy: bool = False
+        self._player_seeking: bool = False       # 逐次シーク実行中フラグ
+        self._player_last_frame_bgr = None       # 最後に表示したフレーム（BGR, スクショ用）
 
         # ── 波形連動表示状態 ──
         self._waveform_fig = None          # matplotlib Figure
@@ -1163,6 +1165,8 @@ class ApraxiaApp(tk.Tk):
             return
         if event.xdata is None:
             return
+        if self._player_seeking:
+            return
         self._player_stop()
         # frames.csv 由来の対応表があれば time_s に最近傍の frame_idx を選ぶ
         if self._waveform_time_arr and self._waveform_frame_arr:
@@ -1181,11 +1185,13 @@ class ApraxiaApp(tk.Tk):
                 return
             frame_num = int(round(float(event.xdata) * self._player_fps))
         frame_num = max(0, min(self._player_total_frames - 1, frame_num))
-        self._player_seek_to(frame_num)
+        self._player_seek_to_sequential(frame_num)
 
     def _player_reset(self):
         """再生を停止し VideoCapture を解放する。動画変更・終了時に呼ぶ。"""
         self._player_stop()
+        self._player_seeking = False
+        self._player_last_frame_bgr = None
         if self._player_cap is not None:
             try:
                 self._player_cap.release()
@@ -1239,7 +1245,7 @@ class ApraxiaApp(tk.Tk):
         )
 
     def _player_play(self):
-        if self._player_cap is None or self._player_playing:
+        if self._player_cap is None or self._player_playing or self._player_seeking:
             return
         import cv2
         # 末尾に達していたら先頭から再生
@@ -1272,6 +1278,7 @@ class ApraxiaApp(tk.Tk):
         self._player_current_frame = (
             int(self._player_cap.get(cv2.CAP_PROP_POS_FRAMES)) - 1
         )
+        self._player_last_frame_bgr = frame
         # BGR のまま先にリサイズ → 小画像で色変換（処理量を削減）
         pw = max(200, self._preview_frame.winfo_width() - 20)
         ph = max(150, self._preview_frame.winfo_height() - 60)
@@ -1318,6 +1325,7 @@ class ApraxiaApp(tk.Tk):
                 _raw if 0 <= _raw < self._player_total_frames else frame_num
             )
             self._player_current_frame = actual_frame
+            self._player_last_frame_bgr = frame
             pw = max(200, self._preview_frame.winfo_width() - 20)
             ph = max(150, self._preview_frame.winfo_height() - 60)
             fh, fw = frame.shape[:2]
@@ -1333,6 +1341,71 @@ class ApraxiaApp(tk.Tk):
             self._player_slider_busy = False
             self._player_update_info()
             self._update_waveform_cursor(actual_frame)
+
+    def _player_seek_to_sequential(self, frame_num: int):
+        """波形クリック専用：先頭から逐次 cap.read() で正確にシークする（別スレッド）。
+        fps ミスマッチの影響を受けず frames.csv の frame_idx と完全に一致する。"""
+        import threading
+        if self._player_cap is None:
+            return
+        frame_num = max(0, min(self._player_total_frames - 1, frame_num))
+        self._player_seeking = True
+        self._player_set_controls_state("disabled")
+        self._player_info_label.config(
+            text=f"正確シーク中... (→ Frame {frame_num + 1} / {self._player_total_frames})"
+        )
+        cap = self._player_cap
+
+        def _seek_thread():
+            import cv2 as _cv2
+            frame = None
+            try:
+                cap.set(_cv2.CAP_PROP_POS_FRAMES, 0)
+                for _ in range(frame_num + 1):
+                    ret, f = cap.read()
+                    if not ret:
+                        break
+                    frame = f
+            except Exception as e:
+                self.after(0, lambda: self._on_sequential_seek_error(str(e)))
+                return
+            self.after(0, lambda: self._on_sequential_seek_done(frame, frame_num))
+
+        threading.Thread(target=_seek_thread, daemon=True).start()
+
+    def _on_sequential_seek_done(self, frame, frame_num: int):
+        """逐次シーク完了後にメインスレッドで呼ばれる（self.after 経由）。"""
+        import cv2
+        self._player_seeking = False
+        self._player_set_controls_state("normal")
+        if frame is None:
+            self._log_write(f"[逐次シーク] フレーム {frame_num} の読み出しに失敗しました。")
+            self._player_update_info()
+            return
+        self._player_last_frame_bgr = frame
+        self._player_current_frame = frame_num
+        pw = max(200, self._preview_frame.winfo_width() - 20)
+        ph = max(150, self._preview_frame.winfo_height() - 60)
+        fh, fw = frame.shape[:2]
+        scale = min(pw / fw, ph / fh)
+        nw, nh = max(1, int(fw * scale)), max(1, int(fh * scale))
+        small_rgb = cv2.cvtColor(
+            cv2.resize(frame, (nw, nh), interpolation=cv2.INTER_LINEAR),
+            cv2.COLOR_BGR2RGB,
+        )
+        self._display_frame_preview(small_rgb)
+        self._player_slider_busy = True
+        self._player_slider.set(frame_num)
+        self._player_slider_busy = False
+        self._player_update_info()
+        self._update_waveform_cursor(frame_num)
+
+    def _on_sequential_seek_error(self, err: str):
+        """逐次シークエラー時にメインスレッドで呼ばれる。"""
+        self._player_seeking = False
+        self._player_set_controls_state("normal")
+        self._player_update_info()
+        self._log_write(f"[逐次シーク] エラー: {err}")
 
     def _player_on_slider_moved(self, val):
         """ユーザーがスライダーを操作したときのコールバック。"""
@@ -2156,13 +2229,16 @@ class ApraxiaApp(tk.Tk):
 
         frame_num = self._player_current_frame
 
-        # 現在フレームを取得し cap 位置を元に戻す
-        self._player_cap.set(cv2.CAP_PROP_POS_FRAMES, frame_num)
-        ret, bgr = self._player_cap.read()
-        self._player_cap.set(cv2.CAP_PROP_POS_FRAMES, frame_num)
-        if not ret:
-            messagebox.showerror("エラー", "フレームを取得できませんでした。")
-            return
+        # 最後に表示したフレームをキャッシュから取得（fps ミスマッチの影響なし）
+        bgr = self._player_last_frame_bgr
+        if bgr is None:
+            # まだフレームが表示されていない場合は cap.set() でフォールバック
+            self._player_cap.set(cv2.CAP_PROP_POS_FRAMES, frame_num)
+            ret, bgr = self._player_cap.read()
+            self._player_cap.set(cv2.CAP_PROP_POS_FRAMES, frame_num)
+            if not ret:
+                messagebox.showerror("エラー", "フレームを取得できませんでした。")
+                return
 
         video_img = Image.fromarray(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
 
