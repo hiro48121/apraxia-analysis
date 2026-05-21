@@ -657,8 +657,8 @@ class ApraxiaApp(tk.Tk):
             img = Image.open(png_path)
             # 実際に画像を表示するラベルの寸法を使ってリサイズ
             self._preview_label.update_idletasks()
-            w = max(200, self._preview_label.winfo_width() - 4)
-            h = max(150, self._preview_label.winfo_height() - 4)
+            w = max(200, self._preview_label.winfo_width() - 40)
+            h = max(150, self._preview_label.winfo_height() - 40)
             img.thumbnail((w, h), Image.LANCZOS)
             photo = ImageTk.PhotoImage(img)
             self._preview_label.config(image=photo, text="")
