@@ -709,8 +709,6 @@ def compute_central5_stats(
     extra_cols   : タスク固有追加列のリスト。各要素は
                    (cycles_df列名, mean出力列名, sd出力列名) の3タプル。
     """
-    import pandas as _pd
-
     C5_START = 3  # 0-indexed slice start（第4サイクル）
     C5_END   = 8  # 0-indexed slice end exclusive（第8サイクルまで）
 
@@ -722,7 +720,7 @@ def compute_central5_stats(
                  .reset_index(drop=True)
                  .iloc[C5_START:C5_END])
     else:
-        c5_df = _pd.DataFrame()
+        c5_df = pd.DataFrame()
 
     n_c5 = int(len(c5_df))
 
