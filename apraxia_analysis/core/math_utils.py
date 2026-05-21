@@ -686,6 +686,23 @@ def _best_contiguous_block_by_waveform_then_cv(
     return int(best_i), float(best_cv), float(best_mean_corr), float(best_min_corr)
 
 
+# ─── サイクル時間統計 ─────────────────────────────────────────────────────────
+
+def cycle_time_stats(df: pd.DataFrame) -> tuple[float, float, float]:
+    """cycle_time_s 列の平均・標準偏差・変動係数（CV）を計算して返す。
+    データが不足している場合は (NaN, NaN, NaN) を返す。
+    Returns (mean, sd, cv)."""
+    if df is None or len(df) == 0 or "cycle_time_s" not in df.columns:
+        return np.nan, np.nan, np.nan
+    t = df["cycle_time_s"].to_numpy(dtype=float)
+    if not np.any(np.isfinite(t)):
+        return np.nan, np.nan, np.nan
+    t_mean = float(np.nanmean(t))
+    t_sd = float(np.nanstd(t, ddof=1)) if np.sum(np.isfinite(t)) >= 2 else np.nan
+    cv = float(t_sd / t_mean) if (np.isfinite(t_sd) and t_mean != 0) else np.nan
+    return t_mean, t_sd, cv
+
+
 # ─── central5 統計 ────────────────────────────────────────────────────────────
 
 def compute_central5_stats(

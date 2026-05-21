@@ -34,25 +34,12 @@ from ..core.math_utils import (
     _cycle_waveforms_from_y,
     _corr_to_mean_wave,
     compute_central5_stats,
+    cycle_time_stats,
 )
 from ..core.video_extractor import extract_pose_hand_px_from_video
 
 
 # ─── byebye固有ユーティリティ ─────────────────────────────────────────────────
-
-def _cycle_time_stats(df: pd.DataFrame) -> tuple[float, float, float]:
-    """cycle_time_s 列の平均・標準偏差・変動係数（CV）を計算して返す。
-    データが不足している場合は (NaN, NaN, NaN) を返す。
-    Returns (mean, sd, cv)."""
-    if df is None or len(df) == 0 or "cycle_time_s" not in df.columns:
-        return np.nan, np.nan, np.nan
-    t = df["cycle_time_s"].to_numpy(dtype=float)
-    if not np.any(np.isfinite(t)):
-        return np.nan, np.nan, np.nan
-    t_mean = float(np.nanmean(t))
-    t_sd = float(np.nanstd(t, ddof=1)) if np.sum(np.isfinite(t)) >= 2 else np.nan
-    cv = float(t_sd / t_mean) if (np.isfinite(t_sd) and t_mean != 0) else np.nan
-    return t_mean, t_sd, cv
 
 
 def _add_cycle_means(meta: dict[str, Any], prefix: str, df: pd.DataFrame) -> None:
@@ -753,8 +740,8 @@ def run_byebye(argv: list[str] | None = None) -> None:
     # summary.csv (always saved)
     # -------------------------
     sel_block_df = cycles_df[cycles_df["selected10"] == 1].copy() if ("selected10" in cycles_df.columns) else pd.DataFrame()
-    t_mean_sel, t_sd_sel, rhythm_cv_sel = _cycle_time_stats(sel_block_df)
-    t_mean_all, t_sd_all, rhythm_cv_all = _cycle_time_stats(cycles_df)
+    t_mean_sel, t_sd_sel, rhythm_cv_sel = cycle_time_stats(sel_block_df)
+    t_mean_all, t_sd_all, rhythm_cv_all = cycle_time_stats(cycles_df)
     _out_n = int(np.sum(outlier_flag == 1))
     _reasons = pd.Series(outlier_reason).astype(str)
     _out_n_jump = int(_reasons.str.contains("jump", regex=False).sum())
