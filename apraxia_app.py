@@ -655,10 +655,10 @@ class ApraxiaApp(tk.Tk):
             from PIL import Image, ImageTk  # type: ignore
 
             img = Image.open(png_path)
-            # プレビューエリアのサイズに合わせてリサイズ
-            self._preview_frame.update_idletasks()
-            w = max(200, self._preview_frame.winfo_width() - 20)
-            h = max(150, self._preview_frame.winfo_height() - 20)
+            # 実際に画像を表示するラベルの寸法を使ってリサイズ
+            self._preview_label.update_idletasks()
+            w = max(200, self._preview_label.winfo_width() - 4)
+            h = max(150, self._preview_label.winfo_height() - 4)
             img.thumbnail((w, h), Image.LANCZOS)
             photo = ImageTk.PhotoImage(img)
             self._preview_label.config(image=photo, text="")
