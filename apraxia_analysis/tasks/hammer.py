@@ -319,57 +319,6 @@ def select_best_contiguous_cycles_by_cv(
     return int(best_i), float(best_cv)
 
 
-def _best_contiguous_block_by_waveform_then_cv(
-    cycle_times: np.ndarray,
-    waveforms: np.ndarray,
-    target: int,
-) -> tuple[int, float, float, float]:
-    """旧版参照用。現行の hammer 処理では使用していない。
-
-    Select best block: prioritise mean waveform correlation, then CV.
-
-    Returns (best_start_index, best_cv, best_mean_corr, best_min_corr).
-    """
-    t = np.asarray(cycle_times, dtype=float)
-    n = int(len(t))
-    if target <= 0 or n < target:
-        return 0, float("inf"), float("nan"), float("nan")
-
-    best_i = 0
-    best_cv = float("inf")
-    best_mean_corr = float("nan")
-    best_min_corr = float("nan")
-
-    for i in range(0, n - target + 1):
-        seg_t = t[i : i + target]
-        seg_t_f = seg_t[np.isfinite(seg_t)]
-        mean = float(np.nanmean(seg_t_f)) if len(seg_t_f) > 0 else float("nan")
-        sd = float(np.nanstd(seg_t_f, ddof=1)) if len(seg_t_f) >= 2 else float("nan")
-        cv = float(sd / mean) if (np.isfinite(sd) and np.isfinite(mean) and mean != 0.0) else float("inf")
-
-        if waveforms is not None and np.asarray(waveforms).ndim == 2 and int(waveforms.shape[0]) >= (i + target):
-            seg_w = np.asarray(waveforms[i : i + target, :], dtype=float)
-            mean_corr, min_corr = _block_wave_stats(seg_w)
-        else:
-            mean_corr, min_corr = float("nan"), float("nan")
-
-        if np.isfinite(mean_corr):
-            if (not np.isfinite(best_mean_corr)) or (mean_corr > best_mean_corr + 1e-6) or (
-                abs(mean_corr - best_mean_corr) <= 1e-6 and cv < best_cv
-            ):
-                best_i = i
-                best_cv = cv
-                best_mean_corr = mean_corr
-                best_min_corr = min_corr
-        else:
-            if (not np.isfinite(best_mean_corr)) and (cv < best_cv):
-                best_i = i
-                best_cv = cv
-                best_mean_corr = mean_corr
-                best_min_corr = min_corr
-
-    return int(best_i), float(best_cv), float(best_mean_corr), float(best_min_corr)
-
 
 # ─────────────────────────────────────────────────────────────────────────────
 #  設定クラス
