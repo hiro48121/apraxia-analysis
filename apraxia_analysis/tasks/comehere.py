@@ -35,27 +35,13 @@ from ..core.math_utils import (
     select_best_contiguous_cycles_by_cv,
     compute_central5_stats,
     cycle_time_stats,
+    add_cycle_means,
 )
 from ..core.video_extractor import extract_pose_hand_px_from_video
 
 
 # ─── comehere固有ユーティリティ ───────────────────────────────────────────────
 
-
-def _add_cycle_means(meta: dict[str, Any], prefix: str, df: pd.DataFrame) -> None:
-    """各サイクル指標の NaN を無視した平均値を meta に追加する。
-    キー名は ``{prefix}{key}_mean_over_cycles`` の形式。
-    Append nanmean of each cycle metric to *meta* under ``{prefix}{key}_mean_over_cycles``."""
-    if df is None or len(df) == 0:
-        return
-    for k in [
-        "area_px2", "x_range_px", "y_range_px", "traj_len_px", "max_speed_px_s",
-        "dist_range_px", "plane_deg",
-        "shoulder_deg_range", "elbow_deg_range", "wrist_deg_range", "index_mcp_deg_range",
-        "shoulder_deg_mean", "elbow_deg_mean", "wrist_deg_mean", "index_mcp_deg_mean",
-    ]:
-        if k in df.columns:
-            meta[f"{prefix}{k}_mean_over_cycles"] = float(np.nanmean(df[k].to_numpy(dtype=float)))
 
 
 def _detect_cycles_comehere(
@@ -735,9 +721,9 @@ def run_comehere(argv: list[str] | None = None) -> None:
     }
 
     if n_sel > 0:
-        _add_cycle_means(meta, "selected10_", sel_block_df)
+        add_cycle_means(meta, "selected10_", sel_block_df)
     else:
-        _add_cycle_means(meta, "all_", cycles_df)
+        add_cycle_means(meta, "all_", cycles_df)
 
     # 関節角度列名をタスク横断で統一（selected10_/all_ プレフィックスと _mean_over_cycles サフィックスを除去）
     for _jnt in ["shoulder", "elbow", "wrist", "index_mcp"]:

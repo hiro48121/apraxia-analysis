@@ -703,6 +703,24 @@ def cycle_time_stats(df: pd.DataFrame) -> tuple[float, float, float]:
     return t_mean, t_sd, cv
 
 
+# ─── サイクル指標平均 ─────────────────────────────────────────────────────────
+
+def add_cycle_means(meta: dict, prefix: str, df: pd.DataFrame) -> None:
+    """各サイクル指標の NaN を無視した平均値を meta に追加する。
+    キー名は ``{prefix}{key}_mean_over_cycles`` の形式。
+    Append nanmean of each cycle metric to *meta* under ``{prefix}{key}_mean_over_cycles``."""
+    if df is None or len(df) == 0:
+        return
+    for k in [
+        "area_px2", "x_range_px", "y_range_px", "traj_len_px", "max_speed_px_s",
+        "dist_range_px", "plane_deg",
+        "shoulder_deg_range", "elbow_deg_range", "wrist_deg_range", "index_mcp_deg_range",
+        "shoulder_deg_mean", "elbow_deg_mean", "wrist_deg_mean", "index_mcp_deg_mean",
+    ]:
+        if k in df.columns:
+            meta[f"{prefix}{k}_mean_over_cycles"] = float(np.nanmean(df[k].to_numpy(dtype=float)))
+
+
 # ─── central5 統計 ────────────────────────────────────────────────────────────
 
 def compute_central5_stats(
