@@ -46,6 +46,7 @@ CONFIG_PATH = Path.home() / ".apraxia_app_config.json"
 
 TASKS = ["hammer", "byebye", "comehere"]
 SIDES = ["Left", "Right"]
+HAMMER_CONDITIONS = ["pantomime", "demonstration", "actual_use"]
 
 
 def _has_non_ascii(path: str) -> bool:
@@ -279,6 +280,7 @@ class ApraxiaApp(tk.Tk):
         self._cfg = _load_cfg()
         self._video_path: str = ""
         self._running = False
+        self._condition_var = tk.StringVar(value="")
 
         # ── オーバーレイ動画生成状態 ──
         self._last_trial_out: str = ""
@@ -472,6 +474,19 @@ class ApraxiaApp(tk.Tk):
         for t in TASKS:
             ttk.Radiobutton(task_lf, text=t, value=t,
                             variable=self._task_var).pack(side="left", padx=10)
+        self._task_var.trace_add("write", self._on_task_changed)
+
+        # ── 条件（Condition）──
+        cond_lf = ttk.LabelFrame(parent, text="条件（Condition）", padding=8)
+        cond_lf.pack(fill="x", pady=(0, 6))
+        self._condition_combo = ttk.Combobox(
+            cond_lf,
+            textvariable=self._condition_var,
+            values=HAMMER_CONDITIONS,
+            state="readonly",
+            font=(FONT_UI, 13),
+        )
+        self._condition_combo.pack(fill="x")
 
         # ── 側（Side）──
         side_lf = ttk.LabelFrame(parent, text="側（Side）", padding=8)
@@ -593,6 +608,19 @@ class ApraxiaApp(tk.Tk):
             relief="flat", state="disabled", wrap="none",
         )
         self._result_text.pack(fill="both", expand=True)
+
+    # ──────────────────────────────────────────────────────────
+    #  タスク切替時の condition 更新
+    # ──────────────────────────────────────────────────────────
+
+    def _on_task_changed(self, *_):
+        task = self._task_var.get()
+        if task == "hammer":
+            self._condition_var.set("")
+            self._condition_combo.configure(state="readonly")
+        else:
+            self._condition_var.set("meaningful_gesture")
+            self._condition_combo.configure(state="disabled")
 
     # ──────────────────────────────────────────────────────────
     #  ファイル・ディレクトリ選択
@@ -765,6 +793,11 @@ class ApraxiaApp(tk.Tk):
                 messagebox.showerror("エラー",
                                      f"Handモデルが見つかりません:\n{self._hand_model_var.get()}")
                 return
+
+        if task == "hammer" and not self._condition_var.get():
+            messagebox.showerror("エラー", "条件（condition）を選択してください。\n"
+                                 "pantomime / demonstration / actual_use から選択してください。")
+            return
 
         # ── Windows：非ASCIIパスの確認（解析前チェック通過後の二重確認） ──
         if sys.platform == "win32":
@@ -1588,6 +1621,7 @@ class ApraxiaApp(tk.Tk):
                 "--set_id",         set_id,
                 "--trial_id",       trial_id,
                 "--cue_frame",      self._cue_var.get().strip() or "0",
+                "--condition",      self._condition_var.get(),
             ]
             if task in ("byebye", "comehere"):
                 cmd += ["--hand_model", self._hand_model_var.get()]
