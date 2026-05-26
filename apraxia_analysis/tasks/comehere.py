@@ -667,7 +667,7 @@ def run_comehere(argv: list[str] | None = None) -> None:
     meta: dict[str, Any] = {
         "participant_id": args.participant_id,
         "condition": args.condition,
-        "task": args.condition,
+        "task": "comehere",
         "set_id": int(args.set_id),
         "trial_id": int(args.trial_id),
         "side": args.side,
