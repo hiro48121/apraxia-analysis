@@ -910,6 +910,9 @@ def process_hammer_trial(
     summary["max_speed_mean_trunk_norm_s_central5"]  = _tnorm(summary.get("max_speed_mean_px_s_central5", np.nan), _trunk_med)
     summary["max_speed_sd_trunk_norm_s_central5"]    = _tnorm(summary.get("max_speed_sd_px_s_central5", np.nan), _trunk_med)
 
+    summary["qc_cycle_count_zero"] = 1 if int(n_all) == 0 else 0
+    summary["qc_selected_cycle_count_less_than_10"] = 1 if int(n_sel) < int(target) else 0
+
     summary_df = pd.DataFrame([summary])
     return frames_df, cycles_df, summary_df
 

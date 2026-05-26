@@ -881,6 +881,9 @@ def run_byebye(argv: list[str] | None = None) -> None:
     meta["area_mean_trunk_norm2_central5"]        = _tnorm(meta.get("area_mean_px2_central5", np.nan), _trunk_med2)
     meta["area_sd_trunk_norm2_central5"]          = _tnorm(meta.get("area_sd_px2_central5", np.nan), _trunk_med2)
 
+    meta["qc_cycle_count_zero"] = 1 if meta["n_cycles_detected"] == 0 else 0
+    meta["qc_selected_cycle_count_less_than_10"] = 1 if meta["n_cycles_selected10"] < meta["target_cycles"] else 0
+
     summary_df = pd.DataFrame([meta])
 
     # -------------------------
