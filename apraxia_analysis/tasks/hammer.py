@@ -913,6 +913,8 @@ def process_hammer_trial(
     summary["qc_cycle_count_zero"] = 1 if int(n_all) == 0 else 0
     summary["qc_selected_cycle_count_less_than_10"] = 1 if int(n_sel) < int(target) else 0
 
+    summary["side"] = meta.get("side", "")
+
     summary_df = pd.DataFrame([summary])
     return frames_df, cycles_df, summary_df
 
