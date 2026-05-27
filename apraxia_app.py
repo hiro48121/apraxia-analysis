@@ -286,6 +286,7 @@ class ApraxiaApp(tk.Tk):
         self._last_trial_out: str = ""
         self._last_task: str = ""
         self._overlay_running: bool = False
+        self._auto_overlay_var = tk.BooleanVar(value=True)
 
         # ── スクリーンショット保存 ──
         self._screenshot_btn = None
@@ -588,7 +589,12 @@ class ApraxiaApp(tk.Tk):
             parent, text="オーバーレイ動画を作成",
             command=self._start_overlay,
         )
-        self._overlay_btn.pack(fill="x", pady=(0, 8))
+        self._overlay_btn.pack(fill="x", pady=(0, 2))
+        ttk.Checkbutton(
+            parent,
+            text="解析後に自動生成する",
+            variable=self._auto_overlay_var,
+        ).pack(anchor="w", padx=4, pady=(0, 8))
 
         # ── スクリーンショット保存ボタン ──
         self._screenshot_btn = ttk.Button(
@@ -1771,6 +1777,22 @@ class ApraxiaApp(tk.Tk):
                     daemon=True,
                 ).start()
 
+        # ── 解析成功後にオーバーレイ動画を自動生成 ──
+        if (self._auto_overlay_var.get()
+                and self._video_path
+                and Path(self._video_path).exists()
+                and (out_dir / "frames.csv").exists()
+                and not self._overlay_running):
+            self._overlay_running = True
+            self._overlay_btn.configure(state="disabled", text="オーバーレイ作成中…")
+            self._log_write("")
+            self._log_write("=== オーバーレイ動画自動生成開始 ===")
+            threading.Thread(
+                target=self._make_overlay,
+                args=(self._video_path, str(out_dir / "frames.csv"), out_dir_str, task),
+                daemon=True,
+            ).start()
+
         self._reset_btn()
         self._update_screenshot_btn_state()
 
@@ -2356,20 +2378,22 @@ class ApraxiaApp(tk.Tk):
 
     def _save_config(self):
         _save_cfg({
-            "task":       self._task_var.get(),
-            "side":       self._side_var.get(),
-            "pose_model": self._pose_model_var.get(),
-            "hand_model": self._hand_model_var.get(),
-            "out_dir":    self._out_dir_var.get(),
+            "task":         self._task_var.get(),
+            "side":         self._side_var.get(),
+            "pose_model":   self._pose_model_var.get(),
+            "hand_model":   self._hand_model_var.get(),
+            "out_dir":      self._out_dir_var.get(),
+            "auto_overlay": self._auto_overlay_var.get(),
         })
 
     def _restore_values(self):
         cfg = self._cfg
-        if "task"       in cfg: self._task_var.set(cfg["task"])
-        if "side"       in cfg: self._side_var.set(cfg["side"])
-        if "pose_model" in cfg: self._pose_model_var.set(cfg["pose_model"])
-        if "hand_model" in cfg: self._hand_model_var.set(cfg["hand_model"])
-        if "out_dir"    in cfg: self._out_dir_var.set(cfg["out_dir"])
+        if "task"         in cfg: self._task_var.set(cfg["task"])
+        if "side"         in cfg: self._side_var.set(cfg["side"])
+        if "pose_model"   in cfg: self._pose_model_var.set(cfg["pose_model"])
+        if "hand_model"   in cfg: self._hand_model_var.set(cfg["hand_model"])
+        if "out_dir"      in cfg: self._out_dir_var.set(cfg["out_dir"])
+        if "auto_overlay" in cfg: self._auto_overlay_var.set(cfg["auto_overlay"])
 
     def _apply_default_models(self):
         """models/ フォルダに既定のモデルファイルがあれば未設定の入力欄にセットする。"""
