@@ -287,6 +287,8 @@ class ApraxiaApp(tk.Tk):
         self._last_task: str = ""
         self._overlay_running: bool = False
         self._auto_overlay_var = tk.BooleanVar(value=True)
+        self._showing_overlay: bool = False      # 現在 overlay を表示中かどうか
+        self._pending_seek_frame: int = -1       # 切替時フレーム位置維持用
 
         # ── スクリーンショット保存 ──
         self._screenshot_btn = None
@@ -642,6 +644,9 @@ class ApraxiaApp(tk.Tk):
         )
         if path:
             self._player_reset()
+            self._showing_overlay = False
+            self._player_toggle_overlay_btn.configure(
+                text="オーバーレイ動画を表示", state="disabled")
             self._video_path = path
             self._video_label.config(
                 text=f"選択済: {Path(path).name}",
@@ -1038,6 +1043,13 @@ class ApraxiaApp(tk.Tk):
         )
         self._player_next_btn.pack(side="left", padx=2)
 
+        self._player_toggle_overlay_btn = ttk.Button(
+            btn_row, text="オーバーレイ動画を表示", width=20,
+            command=self._player_toggle_overlay,
+            state="disabled",
+        )
+        self._player_toggle_overlay_btn.pack(side="left", padx=(12, 2))
+
         # 初期状態：コントロール無効
         self._player_set_controls_state("disabled")
 
@@ -1267,6 +1279,13 @@ class ApraxiaApp(tk.Tk):
         self._player_update_info()
         self._player_set_controls_state("normal")
         self._update_screenshot_btn_state()
+        # 切替時フレーム位置維持：_player_toggle_overlay() がセットした場合に適用
+        # _player_seek_to() は .mov で不正確なため、波形クリックと同じ逐次シークを使う
+        if self._pending_seek_frame >= 0:
+            target = min(self._pending_seek_frame, self._player_total_frames - 1)
+            self._pending_seek_frame = -1
+            if target > 0:
+                self._player_seek_to_sequential(target)
 
     def _player_set_controls_state(self, state: str):
         for w in (self._player_play_btn, self._player_stop_btn,
@@ -1795,6 +1814,7 @@ class ApraxiaApp(tk.Tk):
 
         self._reset_btn()
         self._update_screenshot_btn_state()
+        self._update_toggle_overlay_btn_state()
 
     def _reset_btn(self):
         self._running = False
@@ -2014,6 +2034,53 @@ class ApraxiaApp(tk.Tk):
     def _reset_overlay_btn(self):
         self._overlay_running = False
         self._overlay_btn.configure(state="normal", text="オーバーレイ動画を作成")
+        self._update_toggle_overlay_btn_state()
+
+    def _update_toggle_overlay_btn_state(self):
+        """切替ボタンの有効/無効を更新する。overlay MP4 が存在しないか生成中は無効。"""
+        if self._overlay_running or not self._last_trial_out or not self._video_path:
+            self._player_toggle_overlay_btn.configure(state="disabled")
+            return
+        overlay_path = (
+            Path(self._last_trial_out) / f"overlay_{Path(self._video_path).stem}.mp4"
+        )
+        self._player_toggle_overlay_btn.configure(
+            state="normal" if overlay_path.exists() else "disabled"
+        )
+
+    def _player_toggle_overlay(self):
+        """元動画 ↔ オーバーレイ動画を切り替える。self._video_path は変更しない。"""
+        if not self._last_trial_out or not self._video_path:
+            return
+        overlay_path = (
+            Path(self._last_trial_out) / f"overlay_{Path(self._video_path).stem}.mp4"
+        )
+        if not overlay_path.exists():
+            self._log_write(
+                "[切替] オーバーレイ動画が見つかりません。先にオーバーレイ動画を作成してください。"
+            )
+            return
+
+        self._pending_seek_frame = self._player_current_frame
+
+        if not self._showing_overlay:
+            self._showing_overlay = True
+            self._player_toggle_overlay_btn.configure(text="元動画を表示")
+            self._player_reset()
+            threading.Thread(
+                target=self._load_video_preview,
+                args=(str(overlay_path),),
+                daemon=True,
+            ).start()
+        else:
+            self._showing_overlay = False
+            self._player_toggle_overlay_btn.configure(text="オーバーレイ動画を表示")
+            self._player_reset()
+            threading.Thread(
+                target=self._load_video_preview,
+                args=(self._video_path,),
+                daemon=True,
+            ).start()
 
     # ──────────────────────────────────────────────────────────
     #  解析前チェック
