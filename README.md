@@ -350,6 +350,145 @@ PyAV は内部で ffmpeg を使用しています。Windows 環境でインス�
 
 ---
 
+## CSV files
+
+* `frames.csv`: frame-by-frame data, including coordinates, angles, and velocities.
+* `cycles.csv`: cycle-by-cycle data. Each row corresponds to one detected cycle.
+* `summary.csv`: aggregated values calculated from detected cycles, including selected10, central5, and all-cycle summaries.
+
+---
+
+## Cycle selection
+
+* `all`: all detected cycles.
+* `selected10`: ten selected cycles used for analysis checking.
+* `central5`: the central five cycles within selected10.
+* The primary values for research, Excel entry, and SPSS analysis should be taken from `central5` columns in `summary.csv`.
+* `selected10` and `all` values should be retained as QC/reference values.
+
+---
+
+## Unified kinematic variable names
+
+For research documentation, Excel management, and SPSS analysis, the following unified variable names are used:
+
+```text
+start_to_onset
+cycle_time
+strike_time
+upswing_time
+direction
+trajectory
+max_velocity
+shoulder_rom
+elbow_rom
+wrist_rom
+index_mcp_rom
+shoulder_rom_mean
+elbow_rom_mean
+wrist_rom_mean
+index_mcp_rom_mean
+rhythm_cv
+area
+```
+
+---
+
+## Hammer variables
+
+For the hammer task, use the following variables.
+
+| Unified variable name | Current summary.csv column       |
+| --------------------- | -------------------------------- |
+| start_to_onset        | start_to_onset_s                 |
+| cycle_time            | cycle_time_mean_s_central5       |
+| strike_time           | hit_time_mean_s_central5         |
+| upswing_time          | lift_time_mean_s_central5        |
+| direction             | direction_deg_abs_mean_central5  |
+| trajectory            | traj_len_mean_px_central5        |
+| max_velocity          | max_speed_mean_px_s_central5     |
+| shoulder_rom          | shoulder_deg_range_mean_central5 |
+| elbow_rom             | elbow_deg_range_mean_central5    |
+| wrist_rom             | wrist_deg_range_mean_central5    |
+| shoulder_rom_mean     | shoulder_deg_mean_mean_central5  |
+| elbow_rom_mean        | elbow_deg_mean_mean_central5     |
+| wrist_rom_mean        | wrist_deg_mean_mean_central5     |
+
+The following variables are not used for the hammer task:
+
+```text
+index_mcp_rom
+index_mcp_rom_mean
+rhythm_cv
+area
+```
+
+---
+
+## Comehere and byebye variables
+
+For the comehere and byebye tasks, use the following variables.
+
+| Unified variable name | Current summary.csv column        |
+| --------------------- | --------------------------------- |
+| start_to_onset        | start_to_onset_s                  |
+| cycle_time            | cycle_time_mean_s_central5        |
+| trajectory            | traj_len_mean_px_central5         |
+| max_velocity          | max_speed_mean_px_s_central5      |
+| shoulder_rom          | shoulder_deg_range_mean_central5  |
+| elbow_rom             | elbow_deg_range_mean_central5     |
+| wrist_rom             | wrist_deg_range_mean_central5     |
+| index_mcp_rom         | index_mcp_deg_range_mean_central5 |
+| shoulder_rom_mean     | shoulder_deg_mean_mean_central5   |
+| elbow_rom_mean        | elbow_deg_mean_mean_central5      |
+| wrist_rom_mean        | wrist_deg_mean_mean_central5      |
+| index_mcp_rom_mean    | index_mcp_deg_mean_mean_central5  |
+| rhythm_cv             | rhythm_cv_central5                |
+| area                  | area_mean_px2_central5            |
+
+The following variables are not used for comehere and byebye:
+
+```text
+strike_time
+upswing_time
+direction
+```
+
+Important:
+
+* `direction` is used only for the hammer task.
+* `direction` should not be used for comehere or byebye.
+* Even if internal columns such as `plane_deg` exist, they should not be treated as the research variable `direction`.
+* `strike_time` and `upswing_time` are hammer-specific variables.
+* `rhythm_cv` and `area` are used for comehere and byebye.
+* `index_mcp_rom` and `index_mcp_rom_mean` are used for comehere and byebye, but not for hammer.
+
+---
+
+## Note on mean angle variables
+
+`shoulder_rom_mean`, `elbow_rom_mean`, `wrist_rom_mean`, and `index_mcp_rom_mean` indicate mean joint angles, not the mean of ROM values.
+
+`shoulder_rom_mean`、`elbow_rom_mean`、`wrist_rom_mean`、`index_mcp_rom_mean` は、ROM値の平均ではなく、各関節角度の平均値を示す。
+
+---
+
+## Output compatibility note
+
+The CSV file names, column names, column order, and values of `frames.csv`, `cycles.csv`, and `summary.csv` must not be changed.
+
+Do not change:
+
+* CSV file names
+* CSV column names
+* CSV values
+* analysis logic
+* cycle detection logic
+* GUI behavior
+* existing output structure
+
+---
+
 ## Cueフレーム運用方針
 
 本研究では、全課題・全試行において動画開始時点をCueフレームとし、`cue_frame = 0` を基本設定とする。
