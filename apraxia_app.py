@@ -23,6 +23,7 @@ import json
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 import tkinter as tk
 from tkinter import filedialog, messagebox, scrolledtext, ttk
@@ -309,6 +310,8 @@ class ApraxiaApp(tk.Tk):
         self._player_slider_busy: bool = False
         self._player_seeking: bool = False       # 逐次シーク実行中フラグ
         self._player_last_frame_bgr = None       # 最後に表示したフレーム（BGR, スクショ用）
+        self._play_wall_start: float = 0.0   # 再生開始時の実時間（perf_counter）
+        self._play_frame_start: int = 0      # 再生開始時のフレーム番号
 
         # ── 波形連動表示状態 ──
         self._waveform_fig = None          # matplotlib Figure
@@ -1311,6 +1314,9 @@ class ApraxiaApp(tk.Tk):
         if self._player_current_frame >= self._player_total_frames - 1:
             self._player_cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
             self._player_current_frame = 0
+        # 実時間基準の再生開始点を記録（再生速度を実時間に合わせるため）
+        self._play_wall_start = time.perf_counter()
+        self._play_frame_start = self._player_current_frame
         self._player_playing = True
         self._player_loop()
 
@@ -1328,6 +1334,14 @@ class ApraxiaApp(tk.Tk):
         if not self._player_playing or self._player_cap is None:
             return
         import cv2
+        # 実時間上いま表示すべきフレームを計算し、遅れている分は読み飛ばす
+        elapsed = time.perf_counter() - self._play_wall_start
+        target = self._play_frame_start + int(elapsed * self._player_fps)
+        skip = target - (self._player_current_frame + 1)
+        skip = max(0, min(skip, int(self._player_fps)))  # 一度に飛ばすのは最大1秒分
+        for _ in range(skip):
+            if not self._player_cap.grab():
+                break
         ret, frame = self._player_cap.read()
         if not ret:
             self._player_playing = False
@@ -1356,7 +1370,12 @@ class ApraxiaApp(tk.Tk):
             self._player_slider_busy = False
             self._player_update_info()
             self._update_waveform_cursor(self._player_current_frame)
-        delay = max(1, int(1000 / self._player_fps))
+        # 次フレームの「予定時刻」から待ち時間を逆算
+        # （従来は 処理時間 + 1000/fps となり、処理時間分だけ毎フレーム遅くなっていた）
+        next_due = self._play_wall_start + (
+            (self._player_current_frame + 1 - self._play_frame_start) / self._player_fps
+        )
+        delay = max(1, int((next_due - time.perf_counter()) * 1000))
         self._player_after_id = self.after(delay, self._player_loop)
 
     def _player_step(self, delta: int):
