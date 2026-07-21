@@ -236,6 +236,8 @@ def detect_onset_frame(
     ベースライン（安静時速度）の中央値 + k × MAD を閾値とし、
     閾値超えが hold_frames 連続したフレームを動作開始とみなす。
     ベースラインはキュー直前を優先し、直前が不足する場合はキュー直後を使用。
+    キュー直後の区間をベースラインに使う場合、その区間自体は動作開始候補
+    として評価しない（探索はベースライン区間の終端から開始する）。
 
     Returns (onset_frame_index または None, threshold_px_s).
     """
@@ -250,9 +252,11 @@ def detect_onset_frame(
     if cue_frame >= bf:
         b0 = cue_frame - bf
         b1 = cue_frame
+        search_start = cue_frame
     else:
         b0 = cue_frame
         b1 = min(n, cue_frame + bf)
+        search_start = b1
 
     baseline = speed[b0:b1]
     baseline = baseline[np.isfinite(baseline)]
@@ -267,7 +271,7 @@ def detect_onset_frame(
     thr = med + float(k_mad) * mad
 
     hold = max(1, int(hold_frames))
-    for i in range(cue_frame, n - hold + 1):
+    for i in range(search_start, n - hold + 1):
         w = speed[i:i+hold]
         if np.all(np.isfinite(w)) and np.all(w > thr):
             return int(i), float(thr)
