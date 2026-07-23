@@ -501,6 +501,68 @@ Do not change:
 
 ---
 
+## start_to_onset_s と onset検出方式（onset v2）
+
+### 定義
+
+`start_to_onset_s` は、**動画開始時点から、自動検出された動作開始時点までの時間**である。
+
+検者の声掛け（合図）からの反応時間ではない。`cue_frame` は本研究では常に 0（動画開始時点）に固定して運用しており、声掛けの実際のタイミング自体を検出・記録する仕組みは存在しない。
+
+### 検出方式（hammer / comehere / byebye 共通）
+
+hammer・comehere・byebye の3課題すべてで、手首の2次元座標速度に基づく共通の検出ロジック（`detect_onset_frame_v2`、通称 onset v2）を使用する。従来 hammer は「検出された第1サイクルの開始フレーム」を `start_to_onset_s` として使用していたが、2026-07 以降は他の2課題と同一の手首速度ベース検出に統一されている。
+
+検出のゲート条件（`onset_frame` を確定させる条件）は以下のみ:
+
+1. 動画冒頭の追跡安定化区間の除外（`onset_stabilize_s`。onset専用の平滑化と併用）
+2. ベースライン（安静時速度の中央値 + k×MAD）による閾値
+3. 閾値超過が `onset_hold_frames` 連続すること
+
+以下の条件は検出結果（`onset_frame` / `start_to_onset_s`）を変更せず、QC（品質確認）フラグにのみ反映される:
+
+* onset候補の直前の静止状態（`onset_pre_quiet_s`）
+* onset候補からの変位量（`onset_min_disp_norm`。上腕長〈肩-肘距離〉で正規化）
+* ベースラインの安定性（`onset_baseline_cv_th` / `onset_baseline_trend_ratio_th`）
+* 探索開始直後の早期検出（`onset_early_margin_s`）
+
+動作開始を検出できなかった場合、`onset_frame` および `start_to_onset_s` は `0.0` ではなく **NaN（空欄）** として出力される。
+
+### onset_method_version
+
+`onset_method_version` 列は、`start_to_onset_s` がどのバージョンのロジックで算出されたかを記録する（例: `onset_v2_2026-07`）。**旧バージョンで生成された過去の summary.csv（onset_method_version 列が存在しない、または値が異なるもの）と、本バージョンの結果を混在させて集計・比較しないこと。**
+
+### QC列の意味
+
+| 列名 | 意味 |
+| --- | --- |
+| `qc_onset_detected` | 1 = onset が検出できた。0 = 検出できず `start_to_onset_s` は NaN |
+| `qc_onset_early` | 1 = 追跡安定化区間の終了直後に検出された。値自体は有効だが、目視での確認を推奨 |
+| `qc_onset_baseline_unstable` | 1 = ベースライン区間の変動が大きい、または単調な傾向（運動の混入の疑い）があり、閾値の信頼性が低い可能性がある |
+| `qc_onset_pre_quiet_fail` | 1 = onset候補の直前が静止状態と判定できなかった |
+| `qc_onset_low_displacement` | 1 = onset候補からの変位量が小さく、微小な動きの可能性がある |
+| `qc_onset_warning` | 上記4項目（early / baseline_unstable / pre_quiet_fail / low_displacement）のいずれかが1の場合に1 |
+
+**`qc_onset_warning = 1` は試行全体の自動除外を意味しない。** `start_to_onset_s` の値のみ目視等での再確認を推奨する対象であり、サイクル時間・central5・軌道長・速度・角度などの他の指標は、このフラグと無関係に判断してよい。
+
+### hammer の補助列
+
+`first_cycle_start_frame` と `first_cycle_start_time_s` は、hammer タスクで従来使用していた「検出された第1サイクルの開始フレーム」基準の値を保持する補助列である。**正式な研究指標としては使用しない。** 研究指標としては `start_to_onset_s`（onset v2、手首速度ベース）を使用すること。
+
+### 検証用の3秒版補助列（`_search3s`）
+
+本番撮影手順（動画開始 → 約3秒静止 → 検者の合図 → 動作開始）の動画において、静止中の小さな手首運動・構え直し・座標揺れを動作開始と誤検出していないかを検証するため、末尾に `_search3s` を付けた補助列を出力している。
+
+* `onset_frame_search3s` / `onset_thr_px_s_search3s` / `start_to_onset_s_search3s` / `onset_search_start_s_search3s` / `onset_method_version_search3s` / `qc_onset_detected_search3s` / `qc_onset_early_search3s` / `qc_onset_baseline_unstable_search3s` / `qc_onset_pre_quiet_fail_search3s` / `qc_onset_low_displacement_search3s` / `qc_motion_before_onset_search_search3s` / `qc_onset_warning_search3s`
+
+これらは、`start_to_onset_s` と同一の手首座標・fps・ベースライン・平滑化・速度閾値・`onset_hold_frames` を用いつつ、onset探索の開始位置のみを動画開始 `onset_search_start_s_search3s`（秒）以降に限定して再計算した結果である。`start_to_onset_s_search3s` は動画開始時点からの経過時間として算出され、探索開始秒数を差し引く補正は行わない。
+
+`qc_motion_before_onset_search_search3s` は、ベースライン終了後から探索開始秒数までの間に、速度閾値の持続的な超過（`onset_hold_frames` 連続）が存在した場合に 1 となる。これは撮影手順違反（静止区間が短い、または静止中に持続的な動きがある）の可能性を示す。1 の場合も試行全体は自動除外しない。
+
+**現段階では `start_to_onset_s`（onset v2、従来通りの探索範囲）と `start_to_onset_s_search3s`（3秒以降に限定した探索）の両方を保存し、検証中である。どちらを正式な研究指標として採用するかは、今後の複数動画での検証結果を踏まえて別途決定する。** 現時点で研究指標として使用するのは引き続き `start_to_onset_s` とし、`_search3s` 列は比較・検証目的の参考値として扱うこと。
+
+---
+
 ## トラブルシューティング
 
 | 症状 | 原因・対処 |

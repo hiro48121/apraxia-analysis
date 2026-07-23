@@ -359,6 +359,214 @@ def detect_movement_segment(
     return start_frame, last, float(thr), "last_above_thr"
 
 
+# =========================
+# 動作開始検出 v2（hammer/byebye/comehere 共通）
+# =========================
+#
+# detect_onset_frame / detect_movement_segment（上記, v1）は既存の呼び出し元
+# （旧 trim ロジック等）のために変更せず残す。v2 は以下の点が異なる:
+#   - onset 専用の平滑化関数（smooth_speed_for_onset）を使用し、rolling_mean は変更しない。
+#   - 動画冒頭の追跡安定化区間をベースライン計算・探索の両方から除外する。
+#   - 検出のゲートは「安定化除外 → ベースライン閾値 → hold_frames連続超過」のみ。
+#   - 直前静止・変位量・ベースライン安定性・早期検出は QC フラグのみに反映し、
+#     検出結果（onset_frame）自体は変更しない。
+
+def smooth_speed_for_onset(speed_raw: np.ndarray, win: int) -> np.ndarray:
+    """onset検出専用の平滑化（中心揃え、min_periods=win）。
+
+    既存の rolling_mean(center=True, min_periods=1) とは異なり、窓が完全に揃わない
+    端点（配列の先頭・末尾付近）は NaN のまま残す。これにより、動画冒頭フレームで
+    前フレームが存在しない/欠損しているために窓の一部だけで平均を取ってしまい、
+    実際より過大な速度値が算出される端点効果を避ける。
+    既存の rolling_mean は一切変更しない（他の指標算出との互換性を保つため）。
+    """
+    s = pd.Series(np.asarray(speed_raw, dtype=float))
+    return s.rolling(int(win), center=True, min_periods=int(win)).mean().to_numpy()
+
+
+def _safe_ratio(numer: float, denom: float, eps: float = 1e-9) -> float:
+    """分母がゼロまたはゼロに極めて近い場合に NaN を返す安全な除算。"""
+    if not np.isfinite(numer) or not np.isfinite(denom) or abs(denom) < eps:
+        return np.nan
+    return float(numer / denom)
+
+
+# 検証用「3秒版」onset（_search3s列）で使用する探索開始下限（秒）。
+# 本番プロトコル（撮影開始後 約3秒静止 → 合図 → 動作）の動画で、
+# 静止中の微小な手首運動・構え直しを動作開始と誤検出していないかを
+# 確認するための補助計算に使用する。正式採用値ではなく検証中の値。
+ONSET_SEARCH3S_S = 3.0
+
+
+def detect_onset_frame_v2(
+    wrist_x: np.ndarray,
+    wrist_y: np.ndarray,
+    fps: float,
+    cue_frame: int = 0,
+    baseline_s: float = 0.5,
+    k_mad: float = 3.0,
+    hold_frames: int = 5,
+    smooth_win: int = 5,
+    stabilize_s: float = 0.10,
+    search_start_s: float = 0.0,
+    pre_quiet_s: float = 0.3,
+    disp_check_s: float = 0.4,
+    min_disp_norm: float = 0.15,
+    upper_arm_px: float | None = None,
+    early_margin_s: float = 0.10,
+    baseline_cv_th: float = 0.5,
+    baseline_trend_ratio_th: float = 1.5,
+) -> dict[str, Any]:
+    """手首2次元速度ベースの動作開始検出（hammer/byebye/comehere 共通）。
+
+    検出のゲートは「追跡安定化区間の除外 → ベースライン(median+k*MAD)閾値
+    → hold_frames連続超過」のみ。直前静止・変位量・ベースライン安定性・
+    早期検出は検出結果を変えず、QC フラグにのみ反映する。
+
+    search_start_s: onset探索を開始する下限（秒、cue_frame基準）。
+        0.0（デフォルト）の場合は従来通りベースライン終了直後から探索する
+        （既存呼び出しの挙動を完全に維持する）。0より大きい値を指定すると、
+        ベースライン終了位置とこの下限の遅い方から探索する。
+        ベースライン計算自体の区間は変更しない。
+
+    Returns dict:
+        onset_frame, onset_time_s, thr_px_s,
+        qc_onset_detected, qc_onset_early, qc_onset_baseline_unstable,
+        qc_onset_pre_quiet_fail, qc_onset_low_displacement,
+        qc_onset_displacement_evaluable, qc_motion_before_onset_search,
+        qc_onset_warning, reason
+    """
+    wrist_x = np.asarray(wrist_x, dtype=float)
+    wrist_y = np.asarray(wrist_y, dtype=float)
+    n = len(wrist_x)
+    fps = float(fps)
+    cue_frame = int(cue_frame)
+
+    result: dict[str, Any] = dict(
+        onset_frame=np.nan, onset_time_s=np.nan, thr_px_s=np.nan,
+        qc_onset_detected=0, qc_onset_early=0, qc_onset_baseline_unstable=0,
+        qc_onset_pre_quiet_fail=0, qc_onset_low_displacement=0,
+        qc_onset_displacement_evaluable=0, qc_motion_before_onset_search=0,
+        qc_onset_warning=0,
+        reason="no_data",
+    )
+
+    def _finalize_warning(r: dict[str, Any]) -> dict[str, Any]:
+        r["qc_onset_warning"] = int(bool(
+            r["qc_onset_early"]
+            or r["qc_onset_baseline_unstable"]
+            or r["qc_onset_pre_quiet_fail"]
+            or r["qc_onset_low_displacement"]
+            or r["qc_motion_before_onset_search"]
+        ))
+        return r
+
+    if n == 0 or not np.isfinite(fps) or fps <= 0:
+        # データ自体が無く、ベースラインの信頼性を評価できないため
+        # qc_onset_baseline_unstable=1 として安全側に倒す。
+        result["qc_onset_baseline_unstable"] = 1
+        return _finalize_warning(result)
+
+    speed_raw = speed_series_px_s(wrist_x, wrist_y, fps)
+    speed = smooth_speed_for_onset(speed_raw, max(1, int(smooth_win)))
+
+    stabilize_frames = int(round(float(stabilize_s) * fps))
+    baseline_frames = max(1, int(round(float(baseline_s) * fps)))
+    hold = max(1, int(hold_frames))
+    pre_quiet_frames = int(round(float(pre_quiet_s) * fps))
+    disp_check_frames = max(1, int(round(float(disp_check_s) * fps)))
+    early_margin_frames = int(round(float(early_margin_s) * fps))
+
+    b0 = min(n, max(0, cue_frame) + max(0, stabilize_frames))
+    b1 = min(n, b0 + baseline_frames)
+    baseline = speed[b0:b1]
+    baseline_f = baseline[np.isfinite(baseline)]
+
+    if len(baseline_f) == 0:
+        result["reason"] = "baseline_insufficient"
+        result["qc_onset_baseline_unstable"] = 1
+        return _finalize_warning(result)
+
+    med = float(np.median(baseline_f))
+    mad = float(np.median(np.abs(baseline_f - med)))
+    thr = med + float(k_mad) * mad
+    result["thr_px_s"] = thr
+
+    # --- QC: ベースライン不安定性(分母ゼロ対策込み) ---
+    cv = _safe_ratio(mad, med)
+    if not np.isfinite(cv) or cv > float(baseline_cv_th):
+        result["qc_onset_baseline_unstable"] = 1
+    else:
+        half = len(baseline_f) // 2
+        if half >= 2:
+            first_half_med = float(np.median(baseline_f[:half]))
+            second_half_med = float(np.median(baseline_f[-half:]))
+            trend_ratio = _safe_ratio(second_half_med, first_half_med)
+            if not np.isfinite(trend_ratio) or trend_ratio > float(baseline_trend_ratio_th):
+                result["qc_onset_baseline_unstable"] = 1
+
+    # search_start_s は「この秒数以上」を厳密に保証するため round ではなく ceil を使う
+    # （round だと fps によっては search_start_s 未満のフレームが探索対象に入り得るため）。
+    search_start_floor = max(0, cue_frame) + int(math.ceil(float(search_start_s) * fps))
+    search_start = max(b1, search_start_floor)
+    search_end = n - hold + 1
+
+    # --- QC: 探索開始点(search_start)より前、ベースライン終了後の区間に
+    #     持続的な運動(閾値をhold_frames連続で超過)がなかったか ---
+    if search_start > b1:
+        for i in range(b1, min(search_start, search_end)):
+            w = speed[i:i + hold]
+            if np.all(np.isfinite(w)) and np.all(w > thr):
+                result["qc_motion_before_onset_search"] = 1
+                break
+
+    onset_frame = None
+    for i in range(search_start, search_end):
+        w = speed[i:i + hold]
+        if np.all(np.isfinite(w)) and np.all(w > thr):
+            onset_frame = int(i)
+            break
+
+    if onset_frame is None:
+        result["reason"] = "no_onset_found"
+        return _finalize_warning(result)
+
+    # --- 検出成功。以降は QC のみで onset_frame は変更しない ---
+    result["onset_frame"] = int(onset_frame)
+    result["onset_time_s"] = float((onset_frame - cue_frame) / fps)
+    result["qc_onset_detected"] = 1
+    result["reason"] = "ok"
+
+    if (onset_frame - search_start) <= early_margin_frames:
+        result["qc_onset_early"] = 1
+
+    # --- QC: 直前静止条件 ---
+    if pre_quiet_frames > 0:
+        pre = speed[max(0, onset_frame - pre_quiet_frames):onset_frame]
+        pre_f = pre[np.isfinite(pre)]
+        if len(pre_f) == 0:
+            result["qc_onset_pre_quiet_fail"] = 1
+        elif np.median(pre_f) > thr:
+            result["qc_onset_pre_quiet_fail"] = 1
+
+    # --- QC: 変位量条件(上腕長で正規化。分母無効時は判定不能として扱う) ---
+    if upper_arm_px is not None and np.isfinite(upper_arm_px) and upper_arm_px > 1e-6:
+        j = min(n - 1, onset_frame + disp_check_frames)
+        if (np.isfinite(wrist_x[onset_frame]) and np.isfinite(wrist_y[onset_frame])
+                and np.isfinite(wrist_x[j]) and np.isfinite(wrist_y[j])):
+            disp_px = float(np.hypot(wrist_x[j] - wrist_x[onset_frame],
+                                      wrist_y[j] - wrist_y[onset_frame]))
+            result["qc_onset_displacement_evaluable"] = 1
+            if disp_px < float(min_disp_norm) * float(upper_arm_px):
+                result["qc_onset_low_displacement"] = 1
+        # 座標がNaNで計測不能な場合は qc_onset_displacement_evaluable=0 のまま
+        # （qc_onset_low_displacement は誤って1にしない）
+    # upper_arm_px が NaN/0/取得不能な場合も同様に qc_onset_low_displacement=0 のまま
+    # （判定不能を qc_onset_displacement_evaluable=0 で表す）
+
+    return _finalize_warning(result)
+
+
 def select_best_contiguous_cycles_by_cv(
     cycles: list[dict],
     fps: float,

@@ -33,7 +33,7 @@ from typing import Dict, List, Tuple
 import numpy as np
 import pandas as pd
 
-from ..core.math_utils import compute_central5_stats
+from ..core.math_utils import compute_central5_stats, detect_onset_frame_v2, ONSET_SEARCH3S_S
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -355,6 +355,20 @@ class HammerConfig:
     use_cycles_from: int = 4
     use_cycles_to: int = 8
 
+    # onset v2 (hammer/byebye/comehere 共通の手首2次元速度ベース検出)
+    onset_baseline_s: float = 0.5
+    onset_k_mad: float = 3.0
+    onset_hold_frames: int = 5
+    onset_smooth_win: int = 5
+    onset_stabilize_s: float = 0.10
+    # onset v2 QC専用パラメータ（検出結果 onset_frame は変更しない）
+    onset_pre_quiet_s: float = 0.3
+    onset_disp_check_s: float = 0.4
+    onset_min_disp_norm: float = 0.15
+    onset_early_margin_s: float = 0.10
+    onset_baseline_cv_th: float = 0.5
+    onset_baseline_trend_ratio_th: float = 1.5
+
 
 # ─────────────────────────────────────────────────────────────────────────────
 #  解析コア
@@ -435,6 +449,47 @@ def process_hammer_trial(
     elbow = _colpair("elbow_x_px", "elbow_y_px")
     wrist = np.column_stack([x_sm, y_sm])
     indexp = _colpair("index_x_px", "index_y_px")
+
+    # onset v2: 手首2次元速度ベースの動作開始検出（hammer/byebye/comehere 共通）。
+    # 生の手首座標(x_raw/y_raw)を使用し、onset専用平滑化・追跡安定化区間の除外を行う。
+    # 直前静止・変位量・ベースライン安定性・早期検出は QC フラグのみに反映する。
+    cue_frame_val = int(meta.get("cue_frame", 0))
+    upper_arm_px = float(np.nanmedian(np.hypot(shoulder[:, 0] - elbow[:, 0], shoulder[:, 1] - elbow[:, 1])))
+    onset_v2 = detect_onset_frame_v2(
+        x_raw.to_numpy(dtype=float), y_raw.to_numpy(dtype=float), fps, cue_frame=cue_frame_val,
+        baseline_s=float(cfg.onset_baseline_s),
+        k_mad=float(cfg.onset_k_mad),
+        hold_frames=int(cfg.onset_hold_frames),
+        smooth_win=int(max(1, cfg.onset_smooth_win)),
+        stabilize_s=float(cfg.onset_stabilize_s),
+        pre_quiet_s=float(cfg.onset_pre_quiet_s),
+        disp_check_s=float(cfg.onset_disp_check_s),
+        min_disp_norm=float(cfg.onset_min_disp_norm),
+        upper_arm_px=upper_arm_px,
+        early_margin_s=float(cfg.onset_early_margin_s),
+        baseline_cv_th=float(cfg.onset_baseline_cv_th),
+        baseline_trend_ratio_th=float(cfg.onset_baseline_trend_ratio_th),
+    )
+
+    # onset v2「3秒版」(検証用・補助列): 動画開始 ONSET_SEARCH3S_S 秒以降からのみ探索。
+    # 既存の onset_v2 呼び出し・変数は変更しない。cue_frame・ベースライン・平滑化・
+    # 閾値・hold_framesは既存呼び出しと完全に同一。
+    onset_v2_search3s = detect_onset_frame_v2(
+        x_raw.to_numpy(dtype=float), y_raw.to_numpy(dtype=float), fps, cue_frame=cue_frame_val,
+        baseline_s=float(cfg.onset_baseline_s),
+        k_mad=float(cfg.onset_k_mad),
+        hold_frames=int(cfg.onset_hold_frames),
+        smooth_win=int(max(1, cfg.onset_smooth_win)),
+        stabilize_s=float(cfg.onset_stabilize_s),
+        search_start_s=float(ONSET_SEARCH3S_S),
+        pre_quiet_s=float(cfg.onset_pre_quiet_s),
+        disp_check_s=float(cfg.onset_disp_check_s),
+        min_disp_norm=float(cfg.onset_min_disp_norm),
+        upper_arm_px=upper_arm_px,
+        early_margin_s=float(cfg.onset_early_margin_s),
+        baseline_cv_th=float(cfg.onset_baseline_cv_th),
+        baseline_trend_ratio_th=float(cfg.onset_baseline_trend_ratio_th),
+    )
 
     shoulder_deg = np.array(
         [angle_deg(tuple(hip[i]), tuple(shoulder[i]), tuple(elbow[i])) for i in range(len(df))], dtype=float
@@ -842,7 +897,34 @@ def process_hammer_trial(
         "rhythm_cv_selected10": _sel_rhythm_cv,
         "use_cycles_from": int(cfg.use_cycles_from),
         "use_cycles_to": int(cfg.use_cycles_to),
-        "start_to_onset_s": float((int(cycles_df["start_frame"].iloc[0]) - int(meta.get("cue_frame", 0))) / fps)
+        # start_to_onset_s: hammer/byebye/comehere 共通の手首2次元速度ベースonset検出（onset v2）。
+        # 従来の「第1サイクル開始フレーム」基準の値は first_cycle_start_frame / first_cycle_start_time_s に保持。
+        "start_to_onset_s": onset_v2["onset_time_s"] if onset_v2["qc_onset_detected"] == 1 else np.nan,
+        "onset_frame": int(onset_v2["onset_frame"]) if onset_v2["qc_onset_detected"] == 1 else np.nan,
+        "onset_thr_px_s": float(onset_v2["thr_px_s"]) if np.isfinite(onset_v2["thr_px_s"]) else np.nan,
+        "onset_method_version": "onset_v2_2026-07",
+        "qc_onset_detected": int(onset_v2["qc_onset_detected"]),
+        "qc_onset_early": int(onset_v2["qc_onset_early"]),
+        "qc_onset_baseline_unstable": int(onset_v2["qc_onset_baseline_unstable"]),
+        "qc_onset_pre_quiet_fail": int(onset_v2["qc_onset_pre_quiet_fail"]),
+        "qc_onset_low_displacement": int(onset_v2["qc_onset_low_displacement"]),
+        "qc_onset_warning": int(onset_v2["qc_onset_warning"]),
+        # onset v2「3秒版」(検証用・補助列。既存の start_to_onset_s 等は上書きしない)
+        "onset_frame_search3s": int(onset_v2_search3s["onset_frame"]) if onset_v2_search3s["qc_onset_detected"] == 1 else np.nan,
+        "onset_thr_px_s_search3s": float(onset_v2_search3s["thr_px_s"]) if np.isfinite(onset_v2_search3s["thr_px_s"]) else np.nan,
+        "start_to_onset_s_search3s": onset_v2_search3s["onset_time_s"] if onset_v2_search3s["qc_onset_detected"] == 1 else np.nan,
+        "onset_search_start_s_search3s": float(ONSET_SEARCH3S_S),
+        "onset_method_version_search3s": "onset_v2_2026-07",
+        "qc_onset_detected_search3s": int(onset_v2_search3s["qc_onset_detected"]),
+        "qc_onset_early_search3s": int(onset_v2_search3s["qc_onset_early"]),
+        "qc_onset_baseline_unstable_search3s": int(onset_v2_search3s["qc_onset_baseline_unstable"]),
+        "qc_onset_pre_quiet_fail_search3s": int(onset_v2_search3s["qc_onset_pre_quiet_fail"]),
+        "qc_onset_low_displacement_search3s": int(onset_v2_search3s["qc_onset_low_displacement"]),
+        "qc_motion_before_onset_search_search3s": int(onset_v2_search3s["qc_motion_before_onset_search"]),
+        "qc_onset_warning_search3s": int(onset_v2_search3s["qc_onset_warning"]),
+        "first_cycle_start_frame": int(cycles_df["start_frame"].iloc[0])
+            if (len(cycles_df) > 0 and "start_frame" in cycles_df.columns) else np.nan,
+        "first_cycle_start_time_s": float((int(cycles_df["start_frame"].iloc[0]) - int(meta.get("cue_frame", 0))) / fps)
             if (len(cycles_df) > 0 and "start_frame" in cycles_df.columns
                 and int(cycles_df["start_frame"].iloc[0]) >= int(meta.get("cue_frame", 0)))
             else np.nan,
@@ -1146,6 +1228,27 @@ def build_argparser() -> argparse.ArgumentParser:
     p.add_argument("--waveform_min_corr", type=float, default=0.75,
                    help="同一波形チェック: 相関の最低許容値 (default: 0.75)")
 
+    # onset v2 (hammer/byebye/comehere 共通の手首2次元速度ベース検出)
+    p.add_argument("--onset_baseline_s", type=float, default=0.5)
+    p.add_argument("--onset_k_mad", type=float, default=3.0)
+    p.add_argument("--onset_hold_frames", type=int, default=5)
+    p.add_argument("--onset_speed_smooth_win", type=int, default=5)
+    p.add_argument("--onset_stabilize_s", type=float, default=0.10,
+                   help="動画冒頭の追跡安定化区間としてベースライン・探索の両方から除外する秒数。")
+    # onset v2 QC専用パラメータ（検出結果 onset_frame は変更しない）
+    p.add_argument("--onset_pre_quiet_s", type=float, default=0.3,
+                   help="[QCのみ] onset候補の直前に要求する静止区間の秒数。")
+    p.add_argument("--onset_disp_check_s", type=float, default=0.4,
+                   help="[QCのみ] onset候補からの変位量を評価する秒数。")
+    p.add_argument("--onset_min_disp_norm", type=float, default=0.15,
+                   help="[QCのみ] 上腕長(肩-肘)に対する最小変位量の比率。")
+    p.add_argument("--onset_early_margin_s", type=float, default=0.10,
+                   help="[QCのみ] 探索開始直後何秒以内の検出を early とみなすか。")
+    p.add_argument("--onset_baseline_cv_th", type=float, default=0.5,
+                   help="[QCのみ] ベースラインの MAD/median がこの値を超えたら unstable。")
+    p.add_argument("--onset_baseline_trend_ratio_th", type=float, default=1.5,
+                   help="[QCのみ] ベースライン後半/前半の中央値比がこの値を超えたら unstable。")
+
     return p
 
 
@@ -1178,6 +1281,17 @@ def run_hammer(argv: list[str] | None = None) -> int:
         waveform_min_corr=float(args.waveform_min_corr),
         outlier_enabled=(not bool(args.outlier_disable)),
         outlier_jump_px=float(args.outlier_jump_px),
+        onset_baseline_s=float(args.onset_baseline_s),
+        onset_k_mad=float(args.onset_k_mad),
+        onset_hold_frames=int(args.onset_hold_frames),
+        onset_smooth_win=int(args.onset_speed_smooth_win),
+        onset_stabilize_s=float(args.onset_stabilize_s),
+        onset_pre_quiet_s=float(args.onset_pre_quiet_s),
+        onset_disp_check_s=float(args.onset_disp_check_s),
+        onset_min_disp_norm=float(args.onset_min_disp_norm),
+        onset_early_margin_s=float(args.onset_early_margin_s),
+        onset_baseline_cv_th=float(args.onset_baseline_cv_th),
+        onset_baseline_trend_ratio_th=float(args.onset_baseline_trend_ratio_th),
     )
 
     meta = {

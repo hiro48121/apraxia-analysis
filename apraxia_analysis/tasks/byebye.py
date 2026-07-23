@@ -27,6 +27,8 @@ from ..core.math_utils import (
     _interpolate_with_gap_limit,
     apply_outlier_cleaning_2d,
     detect_onset_frame,
+    detect_onset_frame_v2,
+    ONSET_SEARCH3S_S,
     detect_movement_segment,
     select_best_contiguous_cycles_by_cv,
     find_local_extrema_prom,
@@ -260,6 +262,23 @@ def _build_argparser_byebye() -> argparse.ArgumentParser:
     ap.add_argument("--onset_hold_frames", type=int, default=5)
     ap.add_argument("--onset_speed_smooth_win", type=int, default=5)
 
+    # onset v2 (hammer/byebye/comehere 共通の手首2次元速度ベース検出。検出ゲート追加分)
+    ap.add_argument("--onset_stabilize_s", type=float, default=0.10,
+                    help="動画冒頭の追跡安定化区間としてベースライン・探索の両方から除外する秒数。")
+    # onset v2 QC専用パラメータ（検出結果 onset_frame は変更しない）
+    ap.add_argument("--onset_pre_quiet_s", type=float, default=0.3,
+                    help="[QCのみ] onset候補の直前に要求する静止区間の秒数。")
+    ap.add_argument("--onset_disp_check_s", type=float, default=0.4,
+                    help="[QCのみ] onset候補からの変位量を評価する秒数。")
+    ap.add_argument("--onset_min_disp_norm", type=float, default=0.15,
+                    help="[QCのみ] 上腕長(肩-肘)に対する最小変位量の比率。")
+    ap.add_argument("--onset_early_margin_s", type=float, default=0.10,
+                    help="[QCのみ] 探索開始直後何秒以内の検出を early とみなすか。")
+    ap.add_argument("--onset_baseline_cv_th", type=float, default=0.5,
+                    help="[QCのみ] ベースラインの MAD/median がこの値を超えたら unstable。")
+    ap.add_argument("--onset_baseline_trend_ratio_th", type=float, default=1.5,
+                    help="[QCのみ] ベースライン後半/前半の中央値比がこの値を超えたら unstable。")
+
     # outlier handling (A: no extra output files; adds columns to frames.csv)
     ap.add_argument("--outlier_disable", action="store_true",
                     help="Disable outlier handling (default: enabled).")
@@ -472,15 +491,51 @@ def run_byebye(argv: list[str] | None = None) -> None:
 
     baseline_frames = int(round(float(args.onset_baseline_s) * float(fps)))
 
-    # onset after cue based on wrist speed
-    onset_frame, onset_thr = detect_onset_frame(
-        speed_wrist_smooth,
-        cue_frame=cue,
-        baseline_frames=baseline_frames,
+    # onset v2: 手首2次元速度ベースの動作開始検出（hammer/byebye/comehere 共通）。
+    # onset専用平滑化・追跡安定化区間の除外を行い、直前静止・変位量・
+    # ベースライン安定性・早期検出は QC フラグのみに反映する（検出結果は変えない）。
+    elbow_x_arr = raw_df["elbow_x_px"].to_numpy(dtype=float)
+    elbow_y_arr = raw_df["elbow_y_px"].to_numpy(dtype=float)
+    upper_arm_px = float(np.nanmedian(np.hypot(base_x - elbow_x_arr, base_y - elbow_y_arr)))
+
+    onset_v2 = detect_onset_frame_v2(
+        wrist_x, wrist_y, fps, cue_frame=cue,
+        baseline_s=float(args.onset_baseline_s),
         k_mad=float(args.onset_k_mad),
         hold_frames=int(args.onset_hold_frames),
+        smooth_win=int(max(1, args.onset_speed_smooth_win)),
+        stabilize_s=float(args.onset_stabilize_s),
+        pre_quiet_s=float(args.onset_pre_quiet_s),
+        disp_check_s=float(args.onset_disp_check_s),
+        min_disp_norm=float(args.onset_min_disp_norm),
+        upper_arm_px=upper_arm_px,
+        early_margin_s=float(args.onset_early_margin_s),
+        baseline_cv_th=float(args.onset_baseline_cv_th),
+        baseline_trend_ratio_th=float(args.onset_baseline_trend_ratio_th),
     )
-    start_to_onset_s = float((onset_frame - cue) / float(fps)) if onset_frame is not None else np.nan
+    onset_frame = onset_v2["onset_frame"] if onset_v2["qc_onset_detected"] == 1 else None
+    onset_thr = onset_v2["thr_px_s"]
+    start_to_onset_s = onset_v2["onset_time_s"] if onset_v2["qc_onset_detected"] == 1 else np.nan
+
+    # onset v2「3秒版」(検証用・補助列): 動画開始 ONSET_SEARCH3S_S 秒以降からのみ探索。
+    # 既存の onset_v2 呼び出し・変数（onset_frame/onset_thr/start_to_onset_s）は変更しない。
+    # cue_frame=0・ベースライン・平滑化・閾値・hold_framesは既存呼び出しと完全に同一。
+    onset_v2_search3s = detect_onset_frame_v2(
+        wrist_x, wrist_y, fps, cue_frame=cue,
+        baseline_s=float(args.onset_baseline_s),
+        k_mad=float(args.onset_k_mad),
+        hold_frames=int(args.onset_hold_frames),
+        smooth_win=int(max(1, args.onset_speed_smooth_win)),
+        stabilize_s=float(args.onset_stabilize_s),
+        search_start_s=float(ONSET_SEARCH3S_S),
+        pre_quiet_s=float(args.onset_pre_quiet_s),
+        disp_check_s=float(args.onset_disp_check_s),
+        min_disp_norm=float(args.onset_min_disp_norm),
+        upper_arm_px=upper_arm_px,
+        early_margin_s=float(args.onset_early_margin_s),
+        baseline_cv_th=float(args.onset_baseline_cv_th),
+        baseline_trend_ratio_th=float(args.onset_baseline_trend_ratio_th),
+    )
 
     # movement segment trimming (start/end) based on wrist speed
     quiet_frames = int(round(float(args.trim_quiet_s) * float(fps)))
@@ -776,6 +831,27 @@ def run_byebye(argv: list[str] | None = None) -> None:
         "start_to_onset_s": start_to_onset_s,
         "onset_frame": int(onset_frame) if onset_frame is not None else np.nan,
         "onset_thr_px_s": float(onset_thr) if np.isfinite(onset_thr) else np.nan,
+        "onset_method_version": "onset_v2_2026-07",
+        "qc_onset_detected": int(onset_v2["qc_onset_detected"]),
+        "qc_onset_early": int(onset_v2["qc_onset_early"]),
+        "qc_onset_baseline_unstable": int(onset_v2["qc_onset_baseline_unstable"]),
+        "qc_onset_pre_quiet_fail": int(onset_v2["qc_onset_pre_quiet_fail"]),
+        "qc_onset_low_displacement": int(onset_v2["qc_onset_low_displacement"]),
+        "qc_onset_warning": int(onset_v2["qc_onset_warning"]),
+
+        # onset v2「3秒版」(検証用・補助列。既存の start_to_onset_s 等は上書きしない)
+        "onset_frame_search3s": int(onset_v2_search3s["onset_frame"]) if onset_v2_search3s["qc_onset_detected"] == 1 else np.nan,
+        "onset_thr_px_s_search3s": float(onset_v2_search3s["thr_px_s"]) if np.isfinite(onset_v2_search3s["thr_px_s"]) else np.nan,
+        "start_to_onset_s_search3s": onset_v2_search3s["onset_time_s"] if onset_v2_search3s["qc_onset_detected"] == 1 else np.nan,
+        "onset_search_start_s_search3s": float(ONSET_SEARCH3S_S),
+        "onset_method_version_search3s": "onset_v2_2026-07",
+        "qc_onset_detected_search3s": int(onset_v2_search3s["qc_onset_detected"]),
+        "qc_onset_early_search3s": int(onset_v2_search3s["qc_onset_early"]),
+        "qc_onset_baseline_unstable_search3s": int(onset_v2_search3s["qc_onset_baseline_unstable"]),
+        "qc_onset_pre_quiet_fail_search3s": int(onset_v2_search3s["qc_onset_pre_quiet_fail"]),
+        "qc_onset_low_displacement_search3s": int(onset_v2_search3s["qc_onset_low_displacement"]),
+        "qc_motion_before_onset_search_search3s": int(onset_v2_search3s["qc_motion_before_onset_search"]),
+        "qc_onset_warning_search3s": int(onset_v2_search3s["qc_onset_warning"]),
 
         "cycle_time_mean_s_selected10": t_mean_sel,
         "cycle_time_sd_s_selected10": t_sd_sel,
