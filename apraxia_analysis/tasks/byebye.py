@@ -498,6 +498,9 @@ def run_byebye(argv: list[str] | None = None) -> None:
     elbow_y_arr = raw_df["elbow_y_px"].to_numpy(dtype=float)
     upper_arm_px = float(np.nanmedian(np.hypot(base_x - elbow_x_arr, base_y - elbow_y_arr)))
 
+    # 正式な onset 検出（2026-07 改訂）: 撮影プロトコル（Cue後3秒静止 → 動作開始）に合わせ、
+    # cue_frame + ONSET_SEARCH3S_S 秒より前は開始検出の候補から除外する。
+    # 3秒を強制的な開始位置にするのではなく、3秒以降で実際に閾値を超えたフレームを探索する。
     onset_v2 = detect_onset_frame_v2(
         wrist_x, wrist_y, fps, cue_frame=cue,
         baseline_s=float(args.onset_baseline_s),
@@ -505,6 +508,7 @@ def run_byebye(argv: list[str] | None = None) -> None:
         hold_frames=int(args.onset_hold_frames),
         smooth_win=int(max(1, args.onset_speed_smooth_win)),
         stabilize_s=float(args.onset_stabilize_s),
+        search_start_s=float(ONSET_SEARCH3S_S),
         pre_quiet_s=float(args.onset_pre_quiet_s),
         disp_check_s=float(args.onset_disp_check_s),
         min_disp_norm=float(args.onset_min_disp_norm),
@@ -517,9 +521,10 @@ def run_byebye(argv: list[str] | None = None) -> None:
     onset_thr = onset_v2["thr_px_s"]
     start_to_onset_s = onset_v2["onset_time_s"] if onset_v2["qc_onset_detected"] == 1 else np.nan
 
-    # onset v2「3秒版」(検証用・補助列): 動画開始 ONSET_SEARCH3S_S 秒以降からのみ探索。
-    # 既存の onset_v2 呼び出し・変数（onset_frame/onset_thr/start_to_onset_s）は変更しない。
-    # cue_frame=0・ベースライン・平滑化・閾値・hold_framesは既存呼び出しと完全に同一。
+    # onset v2「3秒版」(互換・検証用の補助列): 2026-07改訂により、上記の正式呼び出しも
+    # search_start_s=ONSET_SEARCH3S_S を使うようになったため、両呼び出しは現在パラメータが
+    # 完全に一致する（onset_frame と onset_frame_search3s は同一になるはずの整合性チェック用）。
+    # 列自体は互換性のため維持する。
     onset_v2_search3s = detect_onset_frame_v2(
         wrist_x, wrist_y, fps, cue_frame=cue,
         baseline_s=float(args.onset_baseline_s),
@@ -538,6 +543,10 @@ def run_byebye(argv: list[str] | None = None) -> None:
     )
 
     # movement segment trimming (start/end) based on wrist speed
+    # 2026-07改訂: トリミング開始位置は、独自の(Cue直後から探索する)開始検出を行わず、
+    # 正式な onset_frame（cue_frame + 3秒以降から検出）をそのまま使用する。
+    # onset_frame が検出できなかった場合（onset_frame is None）は、trim も検出不能（NaN）とし、
+    # 3秒より前の誤検出位置を黙って使わない。終了位置（静穏区間）の判定ロジックは変更しない。
     quiet_frames = int(round(float(args.trim_quiet_s) * float(fps)))
     min_movement_frames = int(round(float(args.trim_min_movement_s) * float(fps)))
     trim_start_frame, trim_end_frame, trim_thr, trim_method = detect_movement_segment(
@@ -548,6 +557,8 @@ def run_byebye(argv: list[str] | None = None) -> None:
         hold_frames=int(args.trim_hold_frames),
         quiet_frames=quiet_frames,
         min_movement_frames=min_movement_frames,
+        use_start_override=True,
+        start_frame_override=(int(onset_frame) if onset_frame is not None else None),
     )
 
     # angles per frame
@@ -831,7 +842,7 @@ def run_byebye(argv: list[str] | None = None) -> None:
         "start_to_onset_s": start_to_onset_s,
         "onset_frame": int(onset_frame) if onset_frame is not None else np.nan,
         "onset_thr_px_s": float(onset_thr) if np.isfinite(onset_thr) else np.nan,
-        "onset_method_version": "onset_v2_2026-07",
+        "onset_method_version": "onset_v2_2026-07_cue3s",
         "qc_onset_detected": int(onset_v2["qc_onset_detected"]),
         "qc_onset_early": int(onset_v2["qc_onset_early"]),
         "qc_onset_baseline_unstable": int(onset_v2["qc_onset_baseline_unstable"]),
@@ -844,7 +855,7 @@ def run_byebye(argv: list[str] | None = None) -> None:
         "onset_thr_px_s_search3s": float(onset_v2_search3s["thr_px_s"]) if np.isfinite(onset_v2_search3s["thr_px_s"]) else np.nan,
         "start_to_onset_s_search3s": onset_v2_search3s["onset_time_s"] if onset_v2_search3s["qc_onset_detected"] == 1 else np.nan,
         "onset_search_start_s_search3s": float(ONSET_SEARCH3S_S),
-        "onset_method_version_search3s": "onset_v2_2026-07",
+        "onset_method_version_search3s": "onset_v2_2026-07_cue3s",
         "qc_onset_detected_search3s": int(onset_v2_search3s["qc_onset_detected"]),
         "qc_onset_early_search3s": int(onset_v2_search3s["qc_onset_early"]),
         "qc_onset_baseline_unstable_search3s": int(onset_v2_search3s["qc_onset_baseline_unstable"]),

@@ -513,11 +513,14 @@ Do not change:
 
 hammer・comehere・byebye の3課題すべてで、手首の2次元座標速度に基づく共通の検出ロジック（`detect_onset_frame_v2`、通称 onset v2）を使用する。従来 hammer は「検出された第1サイクルの開始フレーム」を `start_to_onset_s` として使用していたが、2026-07 以降は他の2課題と同一の手首速度ベース検出に統一されている。
 
+**2026-07改訂（`cue3s`）**：本研究の撮影手順（Cue後 約3秒静止 → 検者の合図 → 動作開始）に合わせ、`onset_frame` / `start_to_onset_s` は **cue_frame + 3秒（`ONSET_SEARCH3S_S`）以降のみを探索対象とする**。3秒時点を強制的な開始位置にするのではなく、3秒以降で実際に閾値を超えたフレームを検出する。これにより、Cue直後の姿勢調整・構え直しなど3秒未満の微小な動きを動作開始と誤検出することを防ぐ。
+
 検出のゲート条件（`onset_frame` を確定させる条件）は以下のみ:
 
 1. 動画冒頭の追跡安定化区間の除外（`onset_stabilize_s`。onset専用の平滑化と併用）
-2. ベースライン（安静時速度の中央値 + k×MAD）による閾値
-3. 閾値超過が `onset_hold_frames` 連続すること
+2. **cue_frame + 3秒より前を候補から除外**（撮影手順に基づく探索下限）
+3. ベースライン（安静時速度の中央値 + k×MAD）による閾値
+4. 閾値超過が `onset_hold_frames` 連続すること
 
 以下の条件は検出結果（`onset_frame` / `start_to_onset_s`）を変更せず、QC（品質確認）フラグにのみ反映される:
 
@@ -526,11 +529,19 @@ hammer・comehere・byebye の3課題すべてで、手首の2次元座標速度
 * ベースラインの安定性（`onset_baseline_cv_th` / `onset_baseline_trend_ratio_th`）
 * 探索開始直後の早期検出（`onset_early_margin_s`）
 
-動作開始を検出できなかった場合、`onset_frame` および `start_to_onset_s` は `0.0` ではなく **NaN（空欄）** として出力される。
+動作開始を検出できなかった場合（cue_frame + 3秒以降に条件を満たす動きがない場合を含む）、`onset_frame` および `start_to_onset_s` は `0.0` ではなく **NaN（空欄）** として出力される。`qc_onset_detected=0` がこの状態を示す。
 
 ### onset_method_version
 
-`onset_method_version` 列は、`start_to_onset_s` がどのバージョンのロジックで算出されたかを記録する（例: `onset_v2_2026-07`）。**旧バージョンで生成された過去の summary.csv（onset_method_version 列が存在しない、または値が異なるもの）と、本バージョンの結果を混在させて集計・比較しないこと。**
+`onset_method_version` 列は、`start_to_onset_s` がどのバージョンのロジックで算出されたかを記録する（例: `onset_v2_2026-07_cue3s`）。**旧バージョンで生成された過去の summary.csv（onset_method_version 列が存在しない、または値が異なるもの）と、本バージョンの結果を混在させて集計・比較しないこと。**
+
+2026-07改訂（cue+3秒下限の追加）に伴い、値を `onset_v2_2026-07` から `onset_v2_2026-07_cue3s` に更新した。`onset_v2_2026-07`（cue3sなし）の結果と `onset_v2_2026-07_cue3s` の結果は、同じ「onset v2」という名称であっても探索範囲が異なるため、混在させて比較しないこと。
+
+### byebye / comehere のトリミング（`trim_start_frame`）との統一
+
+byebye・comehere では、解析対象区間を絞り込むトリミング（`trim_start_frame` / `trim_end_frame`、および `frames.csv` の `in_motion` / `in_trim_segment`）を行っている。2026-07改訂以降、**`trim_start_frame` は独自の開始検出を行わず、上記の正式 `onset_frame` をそのまま使用する。** `onset_frame` が検出できなかった場合（NaN）は、`trim_start_frame` / `trim_end_frame` も検出不能（NaN）となり、3秒より前の誤った位置へ黙って代替することはない。動作終了位置（`trim_end_frame`）の判定（速度が静穏区間まで下がった時点、またはフォールバックとして閾値を超えた最後のフレーム）自体は変更していない。
+
+byebye は `cycle_search_start_frame` / `cycle_search_end_frame` がデフォルトで `trim_start_frame` / `trim_end_frame` に制限されるため（`cycle_search_use_trim` のデフォルトが有効）、この変更はサイクル探索区間・サイクル検出結果にも直接影響する。comehere は `cycle_search_use_trim` のデフォルトが無効（全体を探索）のため、通常運用でのサイクル検出結果への影響はない。hammer はこのトリミング機構自体を使用していないため、サイクル検出には影響しない。
 
 ### QC列の意味
 
@@ -549,17 +560,17 @@ hammer・comehere・byebye の3課題すべてで、手首の2次元座標速度
 
 `first_cycle_start_frame` と `first_cycle_start_time_s` は、hammer タスクで従来使用していた「検出された第1サイクルの開始フレーム」基準の値を保持する補助列である。**正式な研究指標としては使用しない。** 研究指標としては `start_to_onset_s`（onset v2、手首速度ベース）を使用すること。
 
-### 検証用の3秒版補助列（`_search3s`）
+### 互換・検証用の3秒版補助列（`_search3s`）
 
-本番撮影手順（動画開始 → 約3秒静止 → 検者の合図 → 動作開始）の動画において、静止中の小さな手首運動・構え直し・座標揺れを動作開始と誤検出していないかを検証するため、末尾に `_search3s` を付けた補助列を出力している。
+末尾に `_search3s` を付けた補助列は、静止中の小さな手首運動・構え直し・座標揺れを動作開始と誤検出していないかを検証する目的で導入した列である。
 
 * `onset_frame_search3s` / `onset_thr_px_s_search3s` / `start_to_onset_s_search3s` / `onset_search_start_s_search3s` / `onset_method_version_search3s` / `qc_onset_detected_search3s` / `qc_onset_early_search3s` / `qc_onset_baseline_unstable_search3s` / `qc_onset_pre_quiet_fail_search3s` / `qc_onset_low_displacement_search3s` / `qc_motion_before_onset_search_search3s` / `qc_onset_warning_search3s`
 
-これらは、`start_to_onset_s` と同一の手首座標・fps・ベースライン・平滑化・速度閾値・`onset_hold_frames` を用いつつ、onset探索の開始位置のみを動画開始 `onset_search_start_s_search3s`（秒）以降に限定して再計算した結果である。`start_to_onset_s_search3s` は動画開始時点からの経過時間として算出され、探索開始秒数を差し引く補正は行わない。
+**2026-07改訂（cue3s）により、正式な `onset_frame`（`start_to_onset_s`）自体が `onset_search_start_s_search3s`（cue_frame + 3秒）以降のみを探索するようになったため、正式呼び出しと `_search3s` 呼び出しは現在パラメータが完全に一致する。** そのため通常は `onset_frame == onset_frame_search3s`（および対応する `start_to_onset_s` 系列も一致）となるはずであり、**`_search3s` 列は「検証用」から「正式値の整合性チェック用の冗長列」という位置づけに変わった。** 一致しない summary.csv があれば、算出ロジックのどちらかが古いバージョンのまま、または何らかの不整合が生じている可能性があるため要確認とすること。
 
-`qc_motion_before_onset_search_search3s` は、ベースライン終了後から探索開始秒数までの間に、速度閾値の持続的な超過（`onset_hold_frames` 連続）が存在した場合に 1 となる。これは撮影手順違反（静止区間が短い、または静止中に持続的な動きがある）の可能性を示す。1 の場合も試行全体は自動除外しない。
+`qc_motion_before_onset_search_search3s` は、ベースライン終了後から探索開始秒数（3秒）までの間に、速度閾値の持続的な超過（`onset_hold_frames` 連続）が存在した場合に 1 となる。これは撮影手順違反（静止区間が短い、または静止中に持続的な動きがある）の可能性を示す。1 の場合も試行全体は自動除外しない。
 
-**現段階では `start_to_onset_s`（onset v2、従来通りの探索範囲）と `start_to_onset_s_search3s`（3秒以降に限定した探索）の両方を保存し、検証中である。どちらを正式な研究指標として採用するかは、今後の複数動画での検証結果を踏まえて別途決定する。** 現時点で研究指標として使用するのは引き続き `start_to_onset_s` とし、`_search3s` 列は比較・検証目的の参考値として扱うこと。
+列自体は互換性のため維持しており、削除していない。
 
 ---
 

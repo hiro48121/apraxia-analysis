@@ -455,6 +455,9 @@ def process_hammer_trial(
     # 直前静止・変位量・ベースライン安定性・早期検出は QC フラグのみに反映する。
     cue_frame_val = int(meta.get("cue_frame", 0))
     upper_arm_px = float(np.nanmedian(np.hypot(shoulder[:, 0] - elbow[:, 0], shoulder[:, 1] - elbow[:, 1])))
+    # 正式な onset 検出（2026-07 改訂）: 撮影プロトコル（Cue後3秒静止 → 動作開始）に合わせ、
+    # cue_frame + ONSET_SEARCH3S_S 秒より前は開始検出の候補から除外する。
+    # 3秒を強制的な開始位置にするのではなく、3秒以降で実際に閾値を超えたフレームを探索する。
     onset_v2 = detect_onset_frame_v2(
         x_raw.to_numpy(dtype=float), y_raw.to_numpy(dtype=float), fps, cue_frame=cue_frame_val,
         baseline_s=float(cfg.onset_baseline_s),
@@ -462,6 +465,7 @@ def process_hammer_trial(
         hold_frames=int(cfg.onset_hold_frames),
         smooth_win=int(max(1, cfg.onset_smooth_win)),
         stabilize_s=float(cfg.onset_stabilize_s),
+        search_start_s=float(ONSET_SEARCH3S_S),
         pre_quiet_s=float(cfg.onset_pre_quiet_s),
         disp_check_s=float(cfg.onset_disp_check_s),
         min_disp_norm=float(cfg.onset_min_disp_norm),
@@ -471,9 +475,10 @@ def process_hammer_trial(
         baseline_trend_ratio_th=float(cfg.onset_baseline_trend_ratio_th),
     )
 
-    # onset v2「3秒版」(検証用・補助列): 動画開始 ONSET_SEARCH3S_S 秒以降からのみ探索。
-    # 既存の onset_v2 呼び出し・変数は変更しない。cue_frame・ベースライン・平滑化・
-    # 閾値・hold_framesは既存呼び出しと完全に同一。
+    # onset v2「3秒版」(互換・検証用の補助列): 2026-07改訂により、上記の正式呼び出しも
+    # search_start_s=ONSET_SEARCH3S_S を使うようになったため、両呼び出しは現在パラメータが
+    # 完全に一致する（onset_frame と onset_frame_search3s は同一になるはずの整合性チェック用）。
+    # 列自体は互換性のため維持する。
     onset_v2_search3s = detect_onset_frame_v2(
         x_raw.to_numpy(dtype=float), y_raw.to_numpy(dtype=float), fps, cue_frame=cue_frame_val,
         baseline_s=float(cfg.onset_baseline_s),
@@ -902,7 +907,7 @@ def process_hammer_trial(
         "start_to_onset_s": onset_v2["onset_time_s"] if onset_v2["qc_onset_detected"] == 1 else np.nan,
         "onset_frame": int(onset_v2["onset_frame"]) if onset_v2["qc_onset_detected"] == 1 else np.nan,
         "onset_thr_px_s": float(onset_v2["thr_px_s"]) if np.isfinite(onset_v2["thr_px_s"]) else np.nan,
-        "onset_method_version": "onset_v2_2026-07",
+        "onset_method_version": "onset_v2_2026-07_cue3s",
         "qc_onset_detected": int(onset_v2["qc_onset_detected"]),
         "qc_onset_early": int(onset_v2["qc_onset_early"]),
         "qc_onset_baseline_unstable": int(onset_v2["qc_onset_baseline_unstable"]),
@@ -914,7 +919,7 @@ def process_hammer_trial(
         "onset_thr_px_s_search3s": float(onset_v2_search3s["thr_px_s"]) if np.isfinite(onset_v2_search3s["thr_px_s"]) else np.nan,
         "start_to_onset_s_search3s": onset_v2_search3s["onset_time_s"] if onset_v2_search3s["qc_onset_detected"] == 1 else np.nan,
         "onset_search_start_s_search3s": float(ONSET_SEARCH3S_S),
-        "onset_method_version_search3s": "onset_v2_2026-07",
+        "onset_method_version_search3s": "onset_v2_2026-07_cue3s",
         "qc_onset_detected_search3s": int(onset_v2_search3s["qc_onset_detected"]),
         "qc_onset_early_search3s": int(onset_v2_search3s["qc_onset_early"]),
         "qc_onset_baseline_unstable_search3s": int(onset_v2_search3s["qc_onset_baseline_unstable"]),

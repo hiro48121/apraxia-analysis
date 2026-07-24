@@ -287,12 +287,21 @@ def detect_movement_segment(
     hold_frames: int = 5,
     quiet_frames: int = 15,
     min_movement_frames: int = 15,
+    use_start_override: bool = False,
+    start_frame_override: int | None = None,
 ) -> tuple[int | None, int | None, float, str]:
     """速度ベースで動作区間 [start_frame, end_frame] を検出する。
 
-    開始: detect_onset_frame と同じ閾値で検出。
+    開始: use_start_override=False（デフォルト）の場合は detect_onset_frame と同じ
+         閾値ベースで検出する（従来通り、cue直後から探索する v1 ロジック）。
+         use_start_override=True の場合は、この関数内部での開始探索を行わず、
+         start_frame_override を開始フレームとしてそのまま使用する。
+         start_frame_override が None の場合（呼び出し側で開始検出に失敗したことを表す）は、
+         開始・終了とも検出不能として (None, None, thr, "no_onset_override") を返す
+         （3秒より前の検出結果への黙った代替を避けるため）。
     終了: 閾値以下が quiet_frames 連続した時点（method='quiet'）、または
          最後に閾値を超えたフレーム（method='last_above_thr'）のどちらか早い方。
+         この終了判定ロジック自体は use_start_override の値に関わらず変更しない。
 
     Returns (start_frame, end_frame, threshold_px_s, method).
     """
@@ -321,17 +330,23 @@ def detect_movement_segment(
     mad = float(np.nanmedian(np.abs(baseline - med)))
     thr = med + float(k_mad) * mad
 
-    start_frame, _ = detect_onset_frame(
-        speed_px_s_arr=speed,
-        cue_frame=cue_frame,
-        baseline_frames=baseline_frames,
-        k_mad=float(k_mad),
-        hold_frames=int(hold_frames),
-    )
-    if start_frame is None:
-        return None, None, float(thr), "no_onset"
-
-    start_frame = int(start_frame)
+    if use_start_override:
+        if start_frame_override is None:
+            return None, None, float(thr), "no_onset_override"
+        start_frame = int(start_frame_override)
+        if start_frame < 0 or start_frame >= n:
+            return None, None, float(thr), "invalid_start_override"
+    else:
+        start_frame, _ = detect_onset_frame(
+            speed_px_s_arr=speed,
+            cue_frame=cue_frame,
+            baseline_frames=baseline_frames,
+            k_mad=float(k_mad),
+            hold_frames=int(hold_frames),
+        )
+        if start_frame is None:
+            return None, None, float(thr), "no_onset"
+        start_frame = int(start_frame)
     quiet = max(1, int(quiet_frames))
     min_mv = max(0, int(min_movement_frames))
 
