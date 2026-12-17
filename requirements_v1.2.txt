@@ -1,0 +1,30 @@
+# requirements_v1.2.txt
+# Gitタグ v1.2 (commit 7842b5187f95655d5741742e17bce16900927dea) 時点で
+# 実際に動作確認済みの正本環境のパッケージ構成。
+# 生成元: requirements-lock.txt (pip freeze --all の出力をそのまま保存したもの)
+# 確認日時: 2026-12-16 (現在の .venv の dist-info 内容と完全一致を確認済み)
+absl-py==2.4.0
+av==17.0.1
+cffi==2.0.0
+contourpy==1.3.3
+cycler==0.12.1
+flatbuffers==25.12.19
+fonttools==4.62.0
+kiwisolver==1.5.0
+matplotlib==3.10.8
+mediapipe==0.10.32
+numpy==2.4.3
+opencv-contrib-python==4.10.0.84
+opencv-python==4.10.0.84
+packaging==26.0
+pandas==3.0.1
+pillow==12.1.1
+pip==26.0.1
+pycparser==3.0
+pyparsing==3.3.2
+python-dateutil==2.9.0.post0
+scipy==1.17.1
+setuptools==82.0.1
+six==1.17.0
+sounddevice==0.5.5
+wheel==0.46.3

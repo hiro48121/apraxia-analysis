@@ -1,0 +1,200 @@
+====================================================================
+失行解析アプリ「正本環境」記録 (Environment Manifest) - v1.2
+====================================================================
+記録日時: 2026-12-16 23:49:24 JST
+記録目的: v1.2タグ時点で正常に動作している解析環境を変更せずに
+          そのまま記録する。将来「当時どの環境で研究解析を行って
+          いたか」を確認するための基準記録。
+          （旧記録: environment_manifest_2026-07-15.txt を参照。
+            当該ファイルは2026-07-15時点の environment_manifest.txt
+            をそのまま複製した過去バージョンであり、本ファイル作成
+            にあたり内容の変更は行っていない。）
+
+--------------------------------------------------------------------
+1. GitHubリポジトリ情報
+--------------------------------------------------------------------
+リポジトリパス   : /Users/<user>/Desktop/My Project/apraxia-analysis-main
+GitHubリモート   : https://github.com/hiro48121/apraxia-analysis.git
+Git branch       : main
+origin/main との一致: 一致（ローカル main と origin/main のコミットIDが完全一致）
+git status       : nothing to commit, working tree clean
+                    （未追跡ファイルとして environment_manifest.txt /
+                      environment_manifest_2026-07-15.txt /
+                      environment_manifest_v1.2.txt / requirements-lock.txt
+                      が存在。いずれも解析結果・解析コードには影響しない
+                      記録用ファイル）
+
+--------------------------------------------------------------------
+2. バージョンおよびコミットID
+--------------------------------------------------------------------
+タグ             : v1.2
+Git commit (HEAD): 7842b5187f95655d5741742e17bce16900927dea
+コミット日時     : 2026-07-24 19:12:43 +0900
+コミット件名     : fix(onset): Cue後3秒以降の開始検出に統一
+
+参考（タグ履歴、すべてローカル・リモート一致）:
+    v1.0   : 39b1d0e52295c8cd3ab91df5b5df51f499299711 (points to b3d494f, 2026-07-17)
+    v1.0.1 : db58b868af18c0e1c1be0dda5eec604931d8d094 (points to a97de8e, 2026-07-21)
+    v1.1   : 0f9aeee7b88a1846f318b53122b1ad93bc206ec7 (points to 7c0479a, 2026-07-24)
+    v1.2   : 07fa3cd0bb09c636bc719ea8197dc93a5323c377 (points to 7842b51, 2026-07-24)
+
+--------------------------------------------------------------------
+3. 実際に使用しているPython実行環境
+--------------------------------------------------------------------
+Python executable (絶対パス):
+    /Users/<user>/Desktop/My Project/apraxia-analysis-main/.venv/bin/python
+
+  ※ v1.0時点の記録（environment_manifest_2026-07-15.txt）では
+     hammer_project/.venv（リポジトリ外）を使用していたが、現在の
+     起動経路（後述4.）はリポジトリ直下の .venv を参照するよう
+     変わっている。なお両venvのパッケージ構成（バージョン）は
+     本記録時点で完全に同一であることを確認済み。
+
+Python バージョン: 3.12.10
+
+venv作成元 (pyvenv.cfg):
+    home        = /Library/Frameworks/Python.framework/Versions/3.12/bin
+    executable  = /Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12
+    command     = /Library/Frameworks/Python.framework/Versions/3.12/bin/python3 -m venv \
+                  /Users/<user>/Desktop/My Project/apraxia-analysis-main/.venv
+    include-system-site-packages = false
+
+仮想環境のパス（本記録時点で存在が確認できたもの）:
+    1. /Users/<user>/Desktop/My Project/apraxia-analysis-main/.venv
+       （リポジトリ同梱。現在の起動経路（4.参照）はこちらを使用）
+    2. /Users/<user>/Desktop/hammer_project/.venv
+       （旧「正本環境」。リポジトリ外。現存するがv1.2時点では
+         Automator起動経路から参照されていない。パッケージ構成は
+         上記1.と完全一致。）
+
+system python3 : 3.12.10（venvと同一バージョン）
+
+--------------------------------------------------------------------
+4. 現在の起動経路（Automatorアプリ）
+--------------------------------------------------------------------
+起動アプリ: /Users/<user>/Desktop/apraxia_analysis.app (Automator)
+
+内部シェルスクリプト (document.wflow 内 COMMAND_STRING):
+    APP_DIR="$HOME/Desktop/My Project/apraxia-analysis-main"
+    PYTHON="$HOME/Desktop/My Project/apraxia-analysis-main/.venv/bin/python"
+
+    cd "$APP_DIR" || exit 1
+    "$PYTHON" apraxia_app.py
+
+  ※ v1.0時点の記録では PYTHON の参照先が
+     "$HOME/Desktop/hammer_project/.venv/bin/python" であったが、
+     本記録時点ではリポジトリ同梱の .venv を参照するよう変更されて
+     いることを確認した（上記3.と対応）。
+
+  ※ apraxia_app.command（リポジトリ同梱、.venv優先/system python3
+     フォールバックのロジック）は、本記録時点でもこの起動経路では
+     使用されていない。実運用は上記Automatorアプリ経由。
+
+--------------------------------------------------------------------
+5. 全ライブラリバージョン（pip freeze --all、正本環境の完全な記録）
+--------------------------------------------------------------------
+    absl-py              == 2.4.0
+    av                   == 17.0.1
+    cffi                 == 2.0.0
+    contourpy            == 1.3.3
+    cycler               == 0.12.1
+    flatbuffers          == 25.12.19
+    fonttools            == 4.62.0
+    kiwisolver           == 1.5.0
+    matplotlib           == 3.10.8
+    mediapipe            == 0.10.32
+    numpy                == 2.4.3
+    opencv-contrib-python == 4.10.0.84
+    opencv-python        == 4.10.0.84
+    packaging            == 26.0
+    pandas               == 3.0.1
+    pillow               == 12.1.1
+    pip                  == 26.0.1
+    pycparser            == 3.0
+    pyparsing            == 3.3.2
+    python-dateutil      == 2.9.0.post0
+    scipy                == 1.17.1
+    setuptools           == 82.0.1
+    six                  == 1.17.0
+    sounddevice          == 0.5.5
+    wheel                == 0.46.3
+
+  主要パッケージ（抜粋）:
+      mediapipe             == 0.10.32
+      opencv-python         == 4.10.0.84
+      opencv-contrib-python == 4.10.0.84 (opencv-pythonと同時にインストールされている)
+      numpy                 == 2.4.3
+      pandas                == 3.0.1
+      scipy                 == 1.17.1
+      matplotlib            == 3.10.8
+      pillow                == 12.1.1
+      av                    == 17.0.1
+
+  完全な一覧は requirements-lock.txt （同一ディレクトリ内、
+  pip freeze --all の出力をそのまま保存したもの）にも記録されている。
+  本記録時点の requirements-lock.txt の内容と上記は完全一致。
+
+  CPU architecture : arm64 (Apple Silicon)
+  （macOSバージョン・Tk/Tclバージョンは本記録時点で未再採取。
+    v1.0時点の値は environment_manifest_2026-07-15.txt を参照:
+    macOS 26.5 (Build 25F71) / Tk 8.6 / Tcl 8.6）
+
+--------------------------------------------------------------------
+6. MediaPipeモデルファイル SHA-256
+--------------------------------------------------------------------
+配置場所: apraxia-analysis-main/models/
+          （.gitignore により Git 管理対象外。GitHub clone には含まれない）
+
+pose_landmarker_full.task
+    SHA-256: 4eaa5eb7a98365221087693fcc286334cf0858e2eb6e15b506aa4a7ecdcec4ad
+
+hand_landmarker.task
+    SHA-256: fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1
+
+  ※ v1.0時点の記録（environment_manifest_2026-07-15.txt）と
+     ハッシュ値は完全一致。モデルファイルは本記録時点まで
+     更新されていない。
+
+--------------------------------------------------------------------
+7. 動作開始検出方法のバージョン
+--------------------------------------------------------------------
+onset_method_version        : onset_v2_2026-07_cue3s
+onset_method_version_search3s: onset_v2_2026-07_cue3s
+                               （hammer / byebye / comehere の
+                                 summary.csv に共通で記録される値。
+                                 apraxia_analysis/tasks/hammer.py,
+                                 byebye.py, comehere.py で定義）
+
+検出方式概要: 撮影プロトコル（Cue後3秒静止してから動作開始）に
+              合わせ、hammer・byebye・comehereの正式onset検出を
+              Cue+3秒（ONSET_SEARCH3S_S = 3.0、
+              apraxia_analysis/core/math_utils.py）以降の探索に
+              統一（コミット 7842b51、タグ v1.2 で導入）。
+              3秒以降にonsetを検出できない場合は旧位置へ黙って
+              代替せず、trim_start_frame / trim_end_frameを検出
+              不能として扱う。
+
+  ※ v1.0時点（environment_manifest_2026-07-15.txt 記録時、HEAD
+     d848f949）では onset v2 / cue3s 方式は未導入。
+
+--------------------------------------------------------------------
+8. 作成日時
+--------------------------------------------------------------------
+本ファイル作成日時: 2026-12-16 23:49:24 JST
+
+--------------------------------------------------------------------
+9. 備考
+--------------------------------------------------------------------
+- この記録は 2026-12-16 時点で、Gitタグ v1.2（コミット 7842b51）が
+  ローカル・origin/main の双方でHEADと一致している状態のスナップ
+  ショットである。
+- 本記録作成にあたり、解析プログラム（apraxia_analysis/ 配下、
+  apraxia_app.py 等）・ライブラリ・既存ファイルの変更/更新/削除、
+  コミット、pushは一切行っていない。
+- 旧記録 environment_manifest_2026-07-15.txt は、2026-07-15時点の
+  environment_manifest.txt をそのまま複製したものであり、原本
+  environment_manifest.txt 自体も変更・上書きせず保持している。
+- requirements.txt（apraxia-analysis-main直下、バージョン未固定）
+  とは別に、本ファイルおよび requirements-lock.txt が v1.2時点の
+  正本環境の正確な記録である。
+====================================================================

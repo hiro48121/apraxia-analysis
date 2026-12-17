@@ -33,6 +33,14 @@ env/
 # アプリ設定（個人の環境依存）
 .apraxia_app_config.json
 
+# 環境記録の原本（個人名入り絶対パスを含むためローカル保管のみとし、
+# 誤ってGitHubへアップロードしないよう除外する。
+# GitHubへはパスを汎用化した *_public.txt 版のみを保存する）
+environment_manifest.txt
+environment_manifest_*.txt
+!environment_manifest_*_public.txt
+requirements-lock.txt
+
 # macOS
 .DS_Store
 .AppleDouble

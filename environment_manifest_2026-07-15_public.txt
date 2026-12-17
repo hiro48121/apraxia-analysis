@@ -1,0 +1,120 @@
+====================================================================
+失行解析アプリ「正本環境」記録 (Environment Manifest)
+====================================================================
+記録日時: 2026-07-15 21:52:19 JST
+記録目的: 将来の環境移行に備え、現在正常に動作している解析環境を
+          変更せずにそのまま記録する。将来「当時どの環境で研究解析を
+          行っていたか」を確認するための基準記録。
+
+--------------------------------------------------------------------
+1. 解析コード（Gitリポジトリ）
+--------------------------------------------------------------------
+リポジトリパス   : /Users/<user>/Desktop/My Project/apraxia-analysis-main
+GitHubリモート   : https://github.com/hiro48121/apraxia-analysis.git
+Git branch       : main
+Git commit (HEAD): d848f9492b29de8750745c691486eaedce3ffa6b
+git status       : nothing to commit, working tree clean
+origin/main との一致: 一致（ローカル main と origin/main のコミットIDが完全一致）
+
+--------------------------------------------------------------------
+2. 実際に使用しているPython実行環境
+--------------------------------------------------------------------
+Python executable (絶対パス):
+    /Users/<user>/Desktop/hammer_project/.venv/bin/python
+
+  ※ 上記は apraxia-analysis-main リポジトリの外にある、
+     別の(独立した)プロジェクトフォルダ内の仮想環境である。
+     apraxia-analysis-main 直下には .venv は存在しない。
+
+Python バージョン: 3.12.10 (v3.12.10:0cc81280367, Apr 8 2025)
+                    [Clang 13.0.0 (clang-1300.0.29.30)]
+
+venv作成元 (pyvenv.cfg):
+    home        = /Library/Frameworks/Python.framework/Versions/3.12/bin
+    executable  = /Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12
+    command     = /Library/Frameworks/Python.framework/Versions/3.12/bin/python3 -m venv \
+                  /Users/<user>/Desktop/hammer_project/.venv
+    include-system-site-packages = false
+
+CPU architecture : arm64 (Apple Silicon)
+macOS バージョン : macOS 26.5 (Build 25F71)
+Tk/Tcl バージョン: Tk 8.6 / Tcl 8.6
+
+正本venvの整合性チェック用参考値（記録時点）:
+    ファイル数    : 11348
+    合計サイズ    : 317M
+
+--------------------------------------------------------------------
+3. 現在の起動経路（Automatorアプリ）
+--------------------------------------------------------------------
+起動アプリ: /Users/<user>/Desktop/apraxia_analysis.app (Automator)
+
+内部シェルスクリプト (document.wflow 内 COMMAND_STRING):
+    APP_DIR="$HOME/Desktop/My Project/apraxia-analysis-main"
+    PYTHON="$HOME/Desktop/hammer_project/.venv/bin/python"
+
+    cd "$APP_DIR" || exit 1
+    export TK_SILENCE_DEPRECATION=1
+    "$PYTHON" apraxia_app.py
+
+  ※ apraxia_app.command（リポジトリ同梱、.venv優先/system python3
+     フォールバックのロジック）は、現状この起動経路では使用されて
+     いない。実運用は上記Automatorアプリ経由。
+
+--------------------------------------------------------------------
+4. 主要Pythonパッケージバージョン（正本環境）
+--------------------------------------------------------------------
+mediapipe               == 0.10.32
+opencv-python            == 4.10.0.84
+opencv-contrib-python    == 4.10.0.84   (opencv-pythonと同時にインストールされている)
+numpy                    == 2.4.3
+pandas                   == 3.0.1
+scipy                    == 1.17.1
+matplotlib               == 3.10.8
+pillow                   == 12.1.1
+av                       == 17.0.1
+
+その他の依存パッケージ（pip freeze --all、正本環境の完全な記録）:
+    absl-py              == 2.4.0
+    cffi                 == 2.0.0
+    contourpy            == 1.3.3
+    cycler               == 0.12.1
+    flatbuffers          == 25.12.19
+    fonttools            == 4.62.0
+    kiwisolver           == 1.5.0
+    packaging            == 26.0
+    pip                  == 26.0.1
+    pycparser            == 3.0
+    pyparsing            == 3.3.2
+    python-dateutil      == 2.9.0.post0
+    setuptools           == 82.0.1
+    six                  == 1.17.0
+    sounddevice          == 0.5.5
+    wheel                == 0.46.3
+
+  完全な一覧は requirements-lock.txt を参照（同一ディレクトリ内、
+  pip freeze --all の出力をそのまま保存したもの）。
+
+--------------------------------------------------------------------
+5. MediaPipeモデルファイル
+--------------------------------------------------------------------
+配置場所: apraxia-analysis-main/models/
+          （.gitignore により Git 管理対象外。GitHub clone には含まれない）
+
+pose_landmarker_full.task
+    SHA-256: 4eaa5eb7a98365221087693fcc286334cf0858e2eb6e15b506aa4a7ecdcec4ad
+
+hand_landmarker.task
+    SHA-256: fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1
+
+--------------------------------------------------------------------
+6. 備考
+--------------------------------------------------------------------
+- この記録は 2026-07-15 時点で正常に解析結果を出力していた環境の
+  スナップショットである。
+- hammer_project/.venv および apraxia_analysis.app、apraxia_app.py、
+  apraxia_analysis/ 配下のコードは、本記録作成時点で一切変更していない。
+- requirements.txt（apraxia-analysis-main直下、バージョン未固定）とは
+  別に、本ファイルおよび requirements-lock.txt が正本環境の正確な記録
+  である。
+====================================================================
