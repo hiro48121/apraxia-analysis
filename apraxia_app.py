@@ -38,8 +38,9 @@ PYTHON = sys.executable
 # このファイルがある場所 = apraxia_analysis/ の親ディレクトリ
 APP_DIR = Path(__file__).parent
 
-# 設定の保存先（ホームディレクトリに隠しファイル）
-CONFIG_PATH = Path.home() / ".apraxia_app_config.json"
+# 設定の保存先（v1.3-dev: 研究用アプリ(v1.2)の設定と衝突しないよう、
+# ホームディレクトリ直下ではなくアプリ自身のフォルダ内に変更）
+CONFIG_PATH = APP_DIR / ".apraxia_app_config.json"
 
 # ─────────────────────────────────────────────────────────────
 #  定数
