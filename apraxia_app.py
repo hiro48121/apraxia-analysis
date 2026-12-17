@@ -42,6 +42,9 @@ APP_DIR = Path(__file__).parent
 # ホームディレクトリ直下ではなくアプリ自身のフォルダ内に変更）
 CONFIG_PATH = APP_DIR / ".apraxia_app_config.json"
 
+# バージョン情報（v1.3-dev: apraxia_analysis/version_info.py で一元管理）
+from apraxia_analysis import version_info as VI  # noqa: E402
+
 # ─────────────────────────────────────────────────────────────
 #  定数
 # ─────────────────────────────────────────────────────────────
@@ -275,13 +278,15 @@ class ApraxiaApp(tk.Tk):
 
     def __init__(self):
         super().__init__()
-        self.title("Apraxia Analysis")
+        self.title(f"{VI.APP_NAME} {VI.APP_DISPLAY_VERSION}")
         self.geometry("1150x740")
         self.minsize(900, 620)
 
         self._cfg = _load_cfg()
         self._video_path: str = ""
         self._running = False
+        self._current_run_id: str = ""            # main.py が出力する run_id
+        self._metadata_warning: bool = False      # 解析情報の保存に関する警告の有無
         self._condition_var = tk.StringVar(value="")
 
         # ── オーバーレイ動画生成状態 ──
@@ -369,8 +374,15 @@ class ApraxiaApp(tk.Tk):
         header.pack_propagate(False)
         tk.Label(header, text="APRAXIA ANALYSIS", bg=HEADER, fg="#f5f2ee",
                  font=(FONT_MONO, 15, "bold")).pack(side="left", padx=22, pady=12)
-        tk.Label(header, text="v1.0", bg="#2a2a2a", fg="#888",
+        tk.Label(header, text=VI.APP_DISPLAY_VERSION, bg="#2a2a2a", fg="#bbb",
                  font=(FONT_MONO, 10)).pack(side="left", pady=12)
+        self._git_label = tk.Label(header, text="", bg=HEADER, fg="#888",
+                                   font=(FONT_MONO, 10))
+        self._git_label.pack(side="left", padx=(10, 0), pady=12)
+        tk.Label(header, text=f"analysis: {VI.ANALYSIS_METHOD_VERSION}",
+                 bg=HEADER, fg="#888", font=(FONT_MONO, 10)).pack(
+                     side="right", padx=22, pady=12)
+        self._refresh_git_status()
 
         # ── メインレイアウト ──
         main = ttk.Frame(self, padding=12)
@@ -571,7 +583,15 @@ class ApraxiaApp(tk.Tk):
             parent, text="解析開始 ▶", style="Accent.TButton",
             command=self._start_analysis,
         )
-        self._analyze_btn.pack(fill="x", pady=(6, 8))
+        self._analyze_btn.pack(fill="x", pady=(6, 2))
+
+        # ── 動画SHA-256記録（v1.3-dev: 既定OFF・設定ファイルにも保存しない）──
+        self._record_video_sha_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(
+            parent,
+            text="入力動画のSHA-256を解析情報に記録（長い動画は時間がかかります）",
+            variable=self._record_video_sha_var,
+        ).pack(anchor="w", pady=(0, 8))
 
         # ── 解析前チェック 要約 ──
         precheck_row = ttk.Frame(parent)
@@ -768,6 +788,21 @@ class ApraxiaApp(tk.Tk):
         self.wait_window(dlg)
         return result["value"]
 
+    def _refresh_git_status(self) -> dict:
+        """Git情報を取得してヘッダー表示を更新し、取得結果を返す。"""
+        git = VI.get_git_info(APP_DIR)
+        state = git.get("has_uncommitted_changes")
+        if state is True:
+            fg = "#f0a040"     # 未コミット変更あり
+        elif state is False:
+            fg = "#888888"     # 変更なし
+        else:
+            fg = "#c07070"     # unknown
+        label = getattr(self, "_git_label", None)
+        if label is not None:
+            label.configure(text=VI.git_status_label(git), fg=fg)
+        return git
+
     def _start_analysis(self):
         if self._running:
             messagebox.showinfo("解析中", "現在解析中です。完了をお待ちください。")
@@ -837,6 +872,30 @@ class ApraxiaApp(tk.Tk):
                 )
                 return
 
+        # ── 未コミット変更の確認（v1.3-dev: 再現性のため）──
+        git = self._refresh_git_status()
+        if git.get("has_uncommitted_changes") is True:
+            files = git.get("modified_files", []) + [
+                f"{p}（未追跡）" for p in git.get("untracked_files", [])]
+            shown = "\n".join(f"・{p}" for p in files[:10])
+            if len(files) > 10:
+                shown += f"\n…ほか {len(files) - 10} 件"
+            proceed = messagebox.askyesno(
+                "未コミットの変更があります",
+                "コミットされていないコード変更があります。\n"
+                "この状態の解析結果は、コミットIDだけでは再現できません。\n\n"
+                f"{shown}\n\n"
+                "この状態は analysis_info.json に記録されます。\n"
+                "解析を続行しますか？",
+                icon="warning", default="no",
+            )
+            if not proceed:
+                self._log_write("未コミット変更があるため、解析を中止しました。")
+                return
+            self._log_write("[注意] 未コミット変更がある状態で解析を続行します。")
+        elif git.get("has_uncommitted_changes") == VI.UNKNOWN:
+            self._log_write("[注意] Git情報を取得できません（commit/変更状況: unknown）。")
+
         # ── Cueフレーム確認ダイアログ ──
         cue_raw = self._cue_var.get().strip()
         try:
@@ -867,9 +926,14 @@ class ApraxiaApp(tk.Tk):
 
         self._save_config()
         self._running = True
+        self._current_run_id = ""
+        self._metadata_warning = False
         self._analyze_btn.configure(state="disabled", text="解析中…")
         self._show_result("")
         self._log_write(f"=== 解析開始 ===")
+        self._log_write(f"アプリ    : {VI.APP_DISPLAY_VERSION} "
+                        f"(analysis: {VI.ANALYSIS_METHOD_VERSION})")
+        self._log_write(f"Git       : {VI.git_status_label(git)}")
         self._log_write(f"タスク    : {task}")
         self._log_write(f"動画      : {Path(self._video_path).name}")
         self._log_write(f"出力先    : {trial_out}")
@@ -1670,6 +1734,8 @@ class ApraxiaApp(tk.Tk):
             ]
             if task in ("byebye", "comehere"):
                 cmd += ["--hand_model", self._hand_model_var.get()]
+            if self._record_video_sha_var.get():
+                cmd += ["--record_video_sha256"]
 
             proc = subprocess.Popen(
                 cmd,
@@ -1683,7 +1749,12 @@ class ApraxiaApp(tk.Tk):
             )
 
             for line in proc.stdout:
-                self.after(0, self._log_write, line.rstrip())
+                text = line.rstrip()
+                if text.startswith(VI.RUN_ID_MARKER):
+                    self._current_run_id = text[len(VI.RUN_ID_MARKER):].strip()
+                if VI.WARNING_PREFIX in text:
+                    self._metadata_warning = True
+                self.after(0, self._log_write, text)
 
             proc.wait()
 
@@ -1692,6 +1763,10 @@ class ApraxiaApp(tk.Tk):
             else:
                 self.after(0, self._log_write,
                            f"\n[エラー] 解析が異常終了しました（コード: {proc.returncode}）")
+                self.after(0, self._log_write,
+                           f"解析情報: {VI.ANALYSIS_INFO_FILENAME} には status=failed として"
+                           "記録されます（出力フォルダ内のCSVは今回の解析で途中まで"
+                           "書き換えられている可能性があります）。")
                 # Mac：非ASCIIパスが原因の可能性をヒントとして表示
                 if sys.platform != "win32":
                     checks = [
@@ -1725,6 +1800,25 @@ class ApraxiaApp(tk.Tk):
         self._log_write("")
         self._log_write("=== 解析完了 ===")
         self._log_write(f"出力先: {out_dir_str}")
+
+        # ── 解析情報（analysis_info.json）の確認 ──
+        info_path = out_dir / VI.ANALYSIS_INFO_FILENAME
+        # run_id と status=completed を照合し、古い解析情報を今回分と誤認しない
+        ok, msg = VI.check_analysis_info(out_dir, self._current_run_id)
+        if ok and not self._metadata_warning:
+            self._log_write(f"解析情報: {info_path.name} ({msg})")
+        else:
+            reason = msg if not ok else "解析情報の保存中に警告が発生しました（ログ参照）。"
+            self._log_write(f"[警告] 解析情報を正しく保存できませんでした: {reason}")
+            # 結果表示を先に描画してからダイアログを出す
+            self.after(300, lambda r=reason: messagebox.showwarning(
+                "解析情報の保存に失敗しました",
+                "解析は完了し、解析結果のCSVは正常に保存されています。\n"
+                "ただし、解析情報（analysis_info.json）を正しく保存できませんでした。\n\n"
+                f"理由: {r}\n\n"
+                "この解析結果のバージョン・コミット情報は記録されていません。\n"
+                "再現性が必要な場合は、原因を確認のうえ再解析してください。",
+            ))
 
         # ── summary.csv を読み込んで表示 ──
         summary_csv = out_dir / "summary.csv"

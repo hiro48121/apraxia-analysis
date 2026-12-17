@@ -29,6 +29,8 @@
             ├── cycles.csv
             ├── summary.csv
             ├── waveform_*.png
+            ├── analysis_info.json            ← v1.3-dev〜 解析情報（最新）
+            ├── analysis_info_history.jsonl   ← v1.3-dev〜 解析情報（全履歴）
             └── overlay_*.mp4   ← オーバーレイ動画作成時のみ生成
 ```
 
@@ -39,6 +41,7 @@
 | `summary.csv` | 試行全体のサマリ指標（周期・CV・ROM 等） |
 | `waveform_*.png` | 変位波形グラフ（hammer：手首、byebye/comehere：示指） |
 | `overlay_*.mp4` | 骨格ランドマークを重畳したオーバーレイ動画 |
+| `analysis_info.json` / `analysis_info_history.jsonl` | 解析情報（バージョン・コミット・日時・環境等。「バージョン管理」節の「解析情報の記録」参照） |
 
 ---
 
@@ -122,6 +125,99 @@ Gitタグごとに、解析プログラムの版と研究上の位置づけを�
      ことを示す。個人のローカル環境情報を含む原本（`_public` の
      付かない同名ファイル）は `.gitignore` によりリポジトリ管理対象
      外とし、ローカルのみで保持する。
+
+### 解析情報の記録（analysis_info.json）［v1.3-dev〜］
+
+v1.3-dev 以降は、解析のたびに各試行の出力フォルダ（`results/<pid>/<task>/set<N>_trial<N>/`）へ、
+既存のCSVとは別に以下の2ファイルを保存する。**既存CSV（frames/cycles/summary）の内容・列構成は変更しない。**
+
+| ファイル | 内容 |
+|---|---|
+| `analysis_info.json` | そのフォルダで最後に実行した解析の情報（最新状態のみ。解析のたびに置き換わる） |
+| `analysis_info_history.jsonl` | 全解析実行の履歴（1行1記録・追記のみ。削除・上書きしない） |
+
+バージョンは `apraxia_analysis/version_info.py` で一元管理し、アプリ画面のタイトル・ヘッダーにも
+アプリのバージョン（`v1.3-dev`）・解析方法のバージョン・コミットID・未コミット変更の有無を表示する。
+
+**主な記録項目**：`run_id`（解析1回ごとの一意なID）、`status`、`app_version`、
+`analysis_method_version`（現在 `kinematics_v1.2`）、`onset_method_version`、
+Git情報（コミットID・ブランチ・`git describe`・未コミット変更の有無と変更ファイル名）、
+解析開始・終了日時（タイムゾーン付き）、タスク・condition・side・set/trial・cue_frame、
+Python／MediaPipe／OpenCV／NumPy／pandas／SciPy／Matplotlib のバージョン、
+モデルファイル名とSHA-256、出力CSVのSHA-256。
+
+#### 解析状態（status）
+
+| status | 意味 |
+|---|---|
+| `running` | 解析開始時に記録。**この状態のまま残っている場合は、解析が中断された（強制終了・PCのスリープ等）ことを示す。結果を使用しないこと。** |
+| `completed` | 解析が正常終了した。 |
+| `failed` | 解析が異常終了した（`error_type` に例外の型名のみ記録）。**出力フォルダのCSVは今回の解析で途中まで書き換えられている可能性がある。** |
+
+- 履歴ファイルには状態が変わるたびに1行追記する（1回の解析で `running` → `completed`/`failed` の2行）。
+  **`run_id` ごとに最後の行が、その解析の最終状態である。**
+- 解析開始時に `analysis_info.json` は今回の解析（`running`）で置き換わるため、
+  前回の解析情報を今回のCSVの情報と取り違えることはない（前回分は履歴ファイルに残る）。
+- メタデータの保存に失敗した場合は、古い `analysis_info.json` を削除したうえで警告を表示する
+  （GUI：警告ダイアログとログ、CLI：`[警告][analysis_info]` で始まるメッセージ）。
+  **解析で正常に生成されたCSVはそのまま保持する。** この場合、その解析結果のバージョン情報は
+  記録されていないため、再現性が必要なら原因を確認のうえ再解析する。
+
+#### 未コミット変更と Git 情報
+
+- 解析開始時にコミットされていないコード変更（追跡ファイルの変更、`.gitignore` 対象外の
+  未追跡ファイル）がある場合、GUIは警告ダイアログを表示する。続行は利用者の判断で可能だが、
+  **その結果はコミットIDだけでは再現できない**（`git.has_uncommitted_changes: true` と変更ファイル名が記録される）。
+  研究に使用する解析は、コミット済みの状態で実行すること。
+- Git が使えない環境（git未インストール、ZIP配布、アプリフォルダがリポジトリでない等）では
+  `commit_id` と `has_uncommitted_changes` を `"unknown"` とする。**`"unknown"` は「変更なし（`false`）」を意味しない。**
+
+#### CSV と解析実行の対応づけ（SHA-256 による照合）
+
+同じフォルダで再解析すると CSV と `analysis_info.json` は上書きされるが、履歴ファイルの
+各 `completed` 行の `outputs.<ファイル名>.sha256` と、手元のCSVの SHA-256 を照合すれば、
+そのCSVを生成した解析実行を探せる。
+
+```bash
+shasum -a 256 summary.csv        # macOS
+certutil -hashfile summary.csv SHA256   # Windows
+```
+
+> **注意：SHA-256 だけでは解析実行を一意に特定できない場合がある。**
+> 本解析は決定論的であるため、同じ動画・同じ条件・同じコード／環境で再解析すると、
+> 内容が完全に同じCSV（＝同じSHA-256）が生成される。この場合、履歴の複数の行が一致する。
+> - 一致した実行はいずれも「同じ結果を生成した」と解釈する（結果の再現が確認された記録でもある）。
+> - 現在フォルダにあるCSVを**最後に書き込んだ**実行は、`analysis_info.json` の `run_id`
+>   （`status: completed` かつ `outputs` のSHA-256が手元のCSVと一致する場合）である。
+> - 一致した行どうしでコミットIDや環境が異なる場合、「どの版で生成したか」はハッシュからは
+>   区別できない（どの版でも同じ結果になったことを示す）。
+> - CSVを別の場所へコピー・集計する際は、`run_id` を併せて控えておくこと。
+
+#### 個人情報の取り扱い
+
+解析情報には、研究参加者を識別しうる以下の情報を**記録しない**。
+
+- 参加者ID（`--participant_id`）、氏名
+- 動画ファイル名（参加者IDや氏名を含みうるため。拡張子・ファイルサイズ・任意でSHA-256のみ記録）
+- 動画・出力先・モデル・Python等の絶対パス、ユーザー名、ホスト名
+- 例外メッセージ（パスを含みうるため。例外の型名のみ記録）
+
+記録する値も、短い英数字の値（condition・side・set/trial など）と数値の追加オプションのみとし、
+それ以外の文字列（パス・日本語・空白を含む値、参加者IDを含む値）は `<redacted>` に置き換える。
+ホームディレクトリのパスが万一含まれた場合も、保存時に `<redacted>` に置き換える。
+
+入力動画の SHA-256 は既定では記録しない（GUIのチェックボックス、またはCLIの
+`--record_video_sha256` で有効化。長い動画では計算に時間がかかる）。
+記録しなかった場合は `null`、取得に失敗した場合は `"unknown"` となる。
+
+運用上の注意：
+
+- **動画ファイル名に氏名を含めないこと。** 解析情報には記録しないが、hammer の `summary.csv` の
+  `video_file` 列には v1.2 以前から**動画の絶対パスがそのまま記録される**（既存CSVの列構成・値を
+  変更しない方針のため、本変更では修正していない）。CSVを共有・公開する際はこの列に注意する。
+- `analysis_info.json` / `analysis_info_history.jsonl` は `.gitignore` 対象であり、リポジトリには含めない。
+- 解析方法のバージョン（`ANALYSIS_METHOD_VERSION`）は、運動学的指標の値が変わりうる変更
+  （算出式・パラメータ既定値・サイクル選択規則など）を行ったときのみ更新する。
 
 ---
 
@@ -309,6 +405,9 @@ python -m apraxia_analysis.main \
   --out_dir /path/to/output \
   --participant_id P001 --set_id 1 --trial_id 1
 ```
+
+v1.3-dev 以降は、`--record_video_sha256` を付けると入力動画の SHA-256 も解析情報に記録する（既定 OFF）。
+解析情報の保存に失敗した場合は `[警告][analysis_info]` で始まる警告を表示する（解析結果のCSVは保持される）。
 
 ---
 
