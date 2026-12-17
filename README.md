@@ -641,8 +641,42 @@ u = 手関節 − 肘（前腕ベクトル）      v = 遠位点 − 手関節�
 
 | method（列名の接頭辞） | 対象 | 前腕ベクトル u | 手部ベクトル v |
 |---|---|---|---|
-| `wrist_proj_signed` | 全タスク | 既存 `wrist_deg` と同じ：hammer は 肘→手関節（平滑化済み）、byebye/comehere は 肘→手関節（Pose） | 既存と同じ：hammer は Pose 示指（19/20）、byebye/comehere は Hand 示指先端（欠損時 Pose 示指） |
+| `wrist_proj_signed` | 全タスク | 肘→手関節（Pose、**非平滑化**） | hammer は Pose 示指（19/20）、byebye/comehere は Hand 示指先端（欠損時 Pose 示指）。既存 `wrist_deg` と同じ部位 |
 | `wrist_proj_signed_hand` | byebye / comehere | 肘→手関節（Pose） | Hand 手関節（0）→ 示指MCP（5）（指先を使わないため手指屈伸の影響を受けない） |
+
+- hammer の既存 `wrist_deg` は平滑化済みの手関節（`wrist_*_px_sm`）と平滑化なしの肘・示指を組み合わせているが、
+  符号付き角度では**手関節も非平滑化座標**（`wrist_*_px_raw`）を使う（理由は「平滑化」を参照）。
+  既存の 200 px 外れ値判定（`outlier_flag=1`）と `wrist_valid=0` のフレームは欠損として扱う。
+- 既存 `wrist_deg` との照合（QC 列）には、既存と同じ点（hammer は平滑化済み手関節）で再計算した値を使う。
+
+### 平滑化（方法D：角度を算出した後に角度を平滑化）
+
+各フレームの角度を非平滑化座標から算出し、その角度の時系列を平滑化してから、既存のサイクル区間で ROM を集計する。
+平滑化なし（`raw`）と平滑化あり（主たる方法 `bw2_6hz`）の両方を保存する。
+
+| 項目 | 設定（暫定） |
+|---|---|
+| フィルタ | 2次 Butterworth 低域通過、往復適用（`scipy.signal.filtfilt`、位相のずれなし）、遮断周波数 **6 Hz**（全課題共通） |
+| 遮断周波数の根拠 | 健常者の平均サイクル時間 0.61〜0.76 s（動作周波数 約 1.3〜1.6 Hz）。合成データで 1〜2 Hz の ROM 誤差が小さく、ノイズによる ROM の過大評価を抑えられた（下記）。実動画・既知角度・残差分析での検証は今後の課題 |
+| 対象者ごとの変更 | しない（全試行に同じ設定を適用） |
+| 処理順序 | ① 欠損・短ベクトル・孤立した跳びを NaN → ② NaN を飛ばして角度を連続化（unwrap、±180° の折り返しを除去） → ③ **0.1 s 以下**の内部欠損を線形補間（fps から換算：60 fps で 6 フレーム、30 fps で 3 フレーム。端の欠損・長い欠損は補間しない） → ④ 残る NaN で区切られた**連続した有効区間ごと**にフィルタ → ⑤ −180°〜180° に折り返す → ⑥ 既存サイクル区間で ROM を集計 |
+| 短い区間 | 0.2 s 未満（かつ filtfilt の最低長未満）の有効区間はフィルタせず NaN（`qc_*_n_segments_too_short`） |
+| 端点 | 有効区間の両端から遮断周波数の1周期（6 Hz で 10 フレーム@60fps）以内を `*_edge=1` とする（反射延長で処理するが過渡応答の影響を受けうる）。サイクル内の該当数は `*_n_edge_frames` |
+| 欠損が多いサイクル | 有効フレーム率 < 0.5 のサイクルは ROM 等を NaN とし `*_excluded=1`（raw・フィルタ版とも）。central5 は残りで平均し、`*_n_cycles_valid_central5` に使用サイクル数を記録 |
+| 比較用フィルタ | CLI の `--compare_filters bw2_8hz,sg2_0p15s` 等で追加出力できる（`bw{次数}_{遮断}hz`、`sg{次数}_{窓秒}s`、小数点は `p`）。主たる方法は `--primary_filter` で変更できるが、研究では全試行に同じ設定を使うこと |
+
+**なぜ方法Dか（合成データによる比較。詳細は `tools/smoothing_comparison/`）**
+
+| 方法 | 概要 | ROM の偏り |
+|---|---|---|
+| A 従来法（hammer） | 手関節のみ移動平均 0.15 s | hammer 型（前腕も動く）で**過大**（1.64 Hz で +6°、2.13 Hz で +10°）。平滑化した点と生値の点の位置がずれるため（時間遅れではない） |
+| B 平滑化なし | — | ノイズがなければ 0。ノイズで**過大**（σ 2 px で +2.6〜+6.7°） |
+| C 全点を移動平均 | 全ランドマークに 0.15 s | 振幅の減衰で**過小**（ROM 50°、1.64 Hz で −4.8°、2.13 Hz で −7.9°） |
+| D 角度を Butterworth 6 Hz | 本実装 | ノイズなしで −0.2°（1.64 Hz）、ノイズ σ 2 px で bias −0.5〜+0.7°・RMSE 0.8〜1.8°（1.32〜2.13 Hz）、欠損・跳びにも安定 |
+
+- 中心移動平均・filtfilt・Savitzky–Golay はいずれも位相のずれがなく、ピーク時刻のずれは 0 フレームであった。
+- 鋭い折り返し（三角波）や 3 Hz 以上の速い運動では 6 Hz でも ROM をやや過小評価する（三角波 2.13 Hz で約 −6°）。
+  比較用の `bw2_8hz`、`sg2_0p15s` との差を確認すること。
 
 ### 前処理・例外処理
 
@@ -650,27 +684,32 @@ u = 手関節 − 肘（前腕ベクトル）      v = 遠位点 − 手関節�
 |---|---|
 | 欠損 | いずれかの点が欠損したフレームは NaN（`invalid_reason=missing`） |
 | ベクトル長が極端に短い | u または v の長さが試行内中央値の 25% 未満、または 2 px 未満のフレームは NaN（`short_vector`。向きが不安定なため） |
-| 異常値 | 前後の有効フレームの両方から 2000°/s を超えて逆向きに跳ぶ孤立フレームは NaN（`spike`。追跡エラー） |
-| ±180° の不連続 | 角度差は折り返して評価し、サイクル内は円周平均を中心に展開して max − min を取る（170°→−170° は 20° と評価）。生理的範囲では単純な max − min と同じ |
-| 平滑化 | 主指標（`*_rom_deg`）は平滑化なし（既存 `wrist_deg` と同じ入力。符号導入の効果だけを比較できるようにするため）。感度分析用に、角度を連続化してから移動平均した `*_rom_sm_deg` も出力する（窓：hammer 0.15 s、byebye/comehere 0.10 s。各タスク既存の平滑化設定に合わせた） |
-| 有効フレーム不足 | サイクル内の有効フレームが 2 未満なら NaN。`*_valid_ratio` を確認すること |
+| 異常値 | 前後の有効フレームの両方から **600°/s** を超えて逆向きに跳ぶ孤立フレームは NaN（`spike`。追跡エラー）。フィルタ版では補間される。合成データでは、ノイズのみでの誤検出は σ 2 px で 0.1% 未満、手部ベクトルが短く（MCP 約 67 px）ノイズが大きい（σ 4 px）場合は数%。既存の 200 px 基準より小さい跳びも検出できるが、手部ベクトル方向の跳びは角度をほとんど変えないため検出されない |
+| ±180° の不連続 | フィルタ前に角度を連続化し、フィルタ後に折り返す。サイクル内の ROM は円周平均を中心に展開して max − min を取る（170°→−170° は 20° と評価） |
+| 有効フレーム不足 | 有効フレーム率 < 0.5 または有効フレーム 2 未満のサイクルは NaN（`*_excluded=1`）。`*_valid_ratio` を確認すること |
 
 ### 出力ファイル（各試行フォルダ、既存CSVとは別）
 
-| ファイル | 主な列（`{m}` = `wrist_proj_signed` または `wrist_proj_signed_hand`） | 単位 |
+`{m}` = `wrist_proj_signed` または `wrist_proj_signed_hand`、`{k}` = `raw`（平滑化なし）・`bw2_6hz`（主たる方法）・比較用フィルタ。
+
+| ファイル | 主な列 | 単位 |
 |---|---|---|
-| `wrist_signed_frames.csv` | `{m}_deg`（フレームごとの角度）、`{m}_deg_sm`、`{m}_valid`、`{m}_invalid_reason`、`{m}_u_len_px`、`{m}_v_len_px`、`wrist_unsigned_deg_recomputed` | 度 / px |
-| `wrist_signed_cycles.csv` | `{m}_rom_deg`（ROM）、`{m}_max_deg`、`{m}_min_deg`、`{m}_mean_deg`、`{m}_rom_sm_deg`、`{m}_crosses_zero`、`{m}_crossed_pm180`、`{m}_n_valid`、`{m}_valid_ratio`、比較用 `wrist_unsigned_rom_deg_same_frames`（同じ有効フレームでの従来法）、`wrist_deg_range_existing`（既存値の写し） | 度 |
-| `wrist_signed_summary.csv` | `{m}_{rom,max,min,mean,rom_sm}_deg_mean_central5` / `_sd_central5` / `_mean_all`、`wrist_unsigned_rom_deg_same_frames_mean_central5`、QC 列、`wrist_signed_method_version`、`source_frames_sha256` 等 | 度 |
+| `wrist_signed_frames.csv` | `{m}_{k}_deg`（フレームごとの角度）、`{m}_valid`、`{m}_invalid_reason`、`{m}_u_len_px`、`{m}_v_len_px`、フィルタ版の `{m}_{k}_interpolated`・`{m}_{k}_edge`、`wrist_unsigned_deg_recomputed` | 度 / px |
+| `wrist_signed_cycles.csv` | `{m}_{k}_rom_deg`（ROM）、`_max_deg`、`_min_deg`、`_mean_deg`、`_crosses_zero`、`_crossed_pm180`、`_n_valid`、`_valid_ratio`、`_excluded`、フィルタ版の `_n_edge_frames`・`_n_interpolated`、比較用 `wrist_unsigned_rom_deg_same_frames`（同じ有効フレームでの従来法）、`wrist_deg_range_existing`（既存値の写し） | 度 |
+| `wrist_signed_summary.csv` | `{m}_{k}_{rom,max,min,mean}_deg_mean_central5` / `_sd_central5` / `_mean_all`、`{m}_{k}_n_cycles_valid_central5`、平滑化の設定（`primary_filter`、`primary_filter_order`、`primary_filter_cutoff_hz`、`fps`、`interp_max_gap_s`、`interp_max_gap_frames`、`min_segment_s` 等）、QC 列、`wrist_signed_method_version`、`source_frames_sha256` 等 | 度 |
 
 - central5 は既存と同じ定義（全検出サイクルを時間順に並べた第4〜第8サイクル。既存の `compute_central5_stats` を使用）。
-- 研究用の統一変数名（案）：`wrist_rom_signed2d` = `wrist_proj_signed_rom_deg_mean_central5`、
-  `wrist_rom_signed2d_hand` = `wrist_proj_signed_hand_rom_deg_mean_central5`（byebye/comehere）。
+- 研究用の統一変数名（案）：`wrist_rom_signed2d` = `wrist_proj_signed_bw2_6hz_rom_deg_mean_central5`、
+  `wrist_rom_signed2d_raw` = `wrist_proj_signed_raw_rom_deg_mean_central5`、
+  `wrist_rom_signed2d_hand` = `wrist_proj_signed_hand_bw2_6hz_rom_deg_mean_central5`（byebye/comehere）。
   `_mean_deg` は**角度の平均**であり ROM の平均ではない（`wrist_rom_mean` と同じ）。
-- QC 列：`qc_legacy_frame_max_abs_diff_deg`（既存 `wrist_deg` との差。≈0 なら同一ランドマーク）、
+- QC 列：`qc_legacy_frame_max_abs_diff_deg`（既存 `wrist_deg` との差。≈0 なら既存と同じ点で再計算できている）、
   `qc_legacy_cycle_max_abs_diff_deg`（既存 `wrist_deg_range` との差）、
   `qc_central5_existing_abs_diff_deg`（既存 summary の `wrist_deg_range_mean_central5` との差）、
-  `qc_{m}_n_missing / n_short_vector / n_spike`、`qc_{m}_n_abs_gt150`（±180° 付近のフレーム数）。
+  `qc_{m}_n_missing / n_short_vector / n_spike`、`qc_{m}_n_abs_gt150`（±180° 付近のフレーム数）、
+  `qc_{m}_{k}_n_interpolated / n_segments / n_segments_too_short`。
+- `analysis_info.json` の `wrist_signed_angle_settings` にも、平滑化方法・フィルタ次数・遮断周波数・実際の fps・
+  補間条件を記録する（fps は summary.csv の `fps_used`、なければ `fps`・`src_fps`・frames.csv の `time_s` から取得）。
 
 ### 算出のタイミングと既存結果への適用
 
@@ -682,9 +721,25 @@ u = 手関節 − 肘（前腕ベクトル）      v = 遠位点 − 手関節�
 ```bash
 # 1試行
 python -m apraxia_analysis.wrist_signed_rom --in_dir <試行フォルダ> --out_dir <出力先>
-# 結果フォルダ全体（相対構成を出力先に再現）
-python -m apraxia_analysis.wrist_signed_rom --in_root <結果ルート> --out_root <出力ルート>
+# 結果フォルダ全体（相対構成を出力先に再現）。比較用フィルタも出力する例
+python -m apraxia_analysis.wrist_signed_rom --in_root <結果ルート> --out_root <出力ルート> \
+    --compare_filters bw2_8hz,sg2_0p15s
 ```
+
+### 平滑化方法の比較シミュレーション（再現用）
+
+`tools/smoothing_comparison/run_comparison.py` は、方法 A／B／C／D（移動平均、Butterworth 6 Hz・8 Hz、
+Savitzky–Golay）を合成座標で比較する。研究用データは使用しない。乱数シードは固定
+（`20261217 + 1000×条件番号 + 反復番号`）で、同じ環境なら結果はバイト単位で再現する。
+
+```bash
+.venv/bin/python tools/smoothing_comparison/run_comparison.py          # 既定 20 反復、約15秒
+```
+
+結果は `tools/smoothing_comparison/results/`（`conditions.json`：実行条件・ライブラリのバージョン、
+`results_long.csv`：全条件の bias / SD / RMSE / ピーク時刻のずれ / 有効フレーム率、`results.md`：主要な表）。
+想定条件：60 fps、撮影距離 2 m・1080p での概算スケール（前腕 185 px、手関節→示指先端 133 px、→示指MCP 67 px）、
+正弦波・三角波、ノイズはフレーム間で独立。MediaPipe 特有の相関したノイズや Pose / Hand の切り替わりは再現していない。
 
 ### 解釈上の注意
 
@@ -700,16 +755,17 @@ python -m apraxia_analysis.wrist_signed_rom --in_root <結果ルート> --out_ro
 3. **既存ランドマークの限界**：
    - byebye / comehere の `wrist_proj_signed` は遠位点が示指の指先のため、手指の屈伸（MP・PIP・DIP）が混入する。
      比較用の `wrist_proj_signed_hand`（示指MCP）と併せて確認すること。
-   - hammer は既存と同じく「平滑化済みの手関節」と「平滑化なしの肘・示指」を組み合わせているため、
-     平滑化の遅れによって角度の振幅が大きく出ることがある（合成データの検証では真の ROM 50° に対し約 55°。
-     手関節も平滑化なしにすると約 50°）。この偏りは既存の `wrist_deg` にも同様に含まれる。
+   - 既存の hammer `wrist_deg` は平滑化済み手関節と平滑化なしの肘・示指の組み合わせのため、ROM が大きく出る
+     （合成データで真の ROM 50° に対し約 55°）。符号付き角度は非平滑化座標を使うため、この偏りを含まない。
+     そのため hammer では、符号付き ROM と従来の `wrist_deg_range` の差に、符号の効果に加えてこの偏りの有無が含まれる。
    - hammer の遠位点（Pose 示指）は Hand モデルより粗く、道具の把持で指が隠れると不安定になりやすい。
-4. **ROM（max − min）はノイズに敏感**：1フレームの誤差でも ROM が大きくなる。`*_rom_sm_deg` との差、
-   `*_valid_ratio`、QC 列を確認すること。
+4. **ROM（max − min）はノイズに敏感**：平滑化なし（`raw`）はノイズで ROM が大きく出る。`raw` と `bw2_6hz` の差、
+   `*_valid_ratio`、`*_n_edge_frames`、QC 列を確認すること。
 5. 前面カメラ（自撮り）など**左右反転された動画**では符号が逆になる（ROM は変わらない）。
 6. 本指標は試験的指標であり、既存の運動学的指標の算出方法（`ANALYSIS_METHOD_VERSION = kinematics_v1.2`）は
-   変更していない。本指標の算出方法は `WRIST_SIGNED_ANGLE_METHOD_VERSION`（現在 `wrist_proj_signed_v1_2026-12`）
-   で別に管理する。検証後に正式指標とする場合は `ANALYSIS_METHOD_VERSION` の更新を検討する。
+   変更していない。本指標の算出方法は `WRIST_SIGNED_ANGLE_METHOD_VERSION`（現在 `wrist_proj_signed_v2_2026-12`）
+   で別に管理する。v1（平滑化なしと移動平均の感度分析版）とは列名・hammer の手関節座標が異なる。
+   **6 Hz は暫定値**であり、実動画・既知の角度・残差分析による検証後に確定する。
 
 ---
 

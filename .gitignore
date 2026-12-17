@@ -25,6 +25,8 @@ env/
 *.MOV
 *.MP4
 *.AVI
+# 例外：合成データによるシミュレーション結果（研究用データを含まない。再現性の記録として管理する）
+!tools/smoothing_comparison/results/*.csv
 
 # 解析情報（v1.3-dev〜。解析結果フォルダに保存されるため管理しない）
 analysis_info.json

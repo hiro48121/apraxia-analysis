@@ -135,27 +135,31 @@ class _MetadataRecorder:
         print(f"  {paths['latest']}", flush=True)
 
 
-def _run_wrist_signed(task: str, remaining: list[str]) -> str:
+def _run_wrist_signed(task: str, remaining: list[str]) -> Dict[str, Any]:
     """解析の正常終了後、出力済みの frames/cycles/summary.csv（読み取りのみ）から
     手関節の2次元符号付き投影角度を算出し、別ファイル（wrist_signed_*.csv）に保存する。
-    失敗しても解析結果（既存CSV）には影響させず、警告のみ表示する。"""
+    失敗しても解析結果（既存CSV）には影響させず、警告のみ表示する。
+    返り値は analysis_info.json に追記する項目（状態と、平滑化の設定）。"""
     try:
-        from .wrist_signed_rom import P_LEGACY, run_for_trial
+        from .wrist_signed_rom import P_LEGACY, RAW, run_for_trial
         known, _ = _parse_for_metadata(remaining)
         if not known.out_dir:
             raise ValueError("out_dir が不明です")
         r = run_for_trial(known.out_dir, known.out_dir, task=task, side=known.side,
                           overwrite=True, allow_in_place=True)
-        s = r["summary"]
+        s, st = r["summary"], r["settings"]
+        pf = st["primary_filter"]
         print("Wrist signed 2D angle (projection):")
-        print(f"  ROM central5 mean = {s.get(P_LEGACY + '_rom_deg_mean_central5')} deg "
-              f"(unsigned same frames = {s.get('wrist_unsigned_rom_deg_same_frames_mean_central5')})")
-        print(f"  {r['paths'][next(iter(r['paths']))].parent}", flush=True)
-        return "completed"
+        print(f"  ROM central5 mean: {pf} = {s.get(f'{P_LEGACY}_{pf}_rom_deg_mean_central5')} deg, "
+              f"raw = {s.get(f'{P_LEGACY}_{RAW}_rom_deg_mean_central5')} deg, "
+              f"unsigned = {s.get('wrist_unsigned_rom_deg_same_frames_mean_central5')} deg")
+        print(f"  filter={pf} fps={st['fps']} interp<= {st['interp_max_gap_s']} s "
+              f"({st['interp_max_gap_frames']} frames)", flush=True)
+        return {"wrist_signed_angle_status": "completed", "wrist_signed_angle_settings": st}
     except Exception as e:  # noqa: BLE001
         _warn(f"手関節の符号付き投影角度（wrist_signed_*.csv）を算出できませんでした: "
               f"{type(e).__name__}。既存の解析結果CSVは保持されています。")
-        return f"failed:{type(e).__name__}"
+        return {"wrist_signed_angle_status": f"failed:{type(e).__name__}"}
 
 
 def main():
@@ -186,8 +190,7 @@ def main():
         raise
 
     if rc in (None, 0):
-        recorder.finish(STATUS_COMPLETED,
-                        extra={"wrist_signed_angle_status": _run_wrist_signed(known.task, remaining)})
+        recorder.finish(STATUS_COMPLETED, extra=_run_wrist_signed(known.task, remaining))
     else:
         recorder.finish(STATUS_FAILED, f"return_code={rc}")
     return rc

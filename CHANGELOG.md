@@ -7,6 +7,53 @@
 
 ## [Unreleased]
 
+### Analysis（2026-12-17: 符号付き投影角度の平滑化・方法D）
+- 手関節の符号付き投影角度に、**角度を算出した後に角度を平滑化する方法（方法D）**を導入した。
+  合成データで4方法（A 従来法・B 平滑化なし・C 全点平滑化・D 角度平滑化）を比較した結果に基づく。
+  - 2次 Butterworth 低域通過・往復適用（filtfilt、位相ずれなし）、遮断周波数 **6 Hz（暫定、全課題共通）**。
+    対象者ごとの自動変更はしない。実動画・既知角度・残差分析による検証後に確定する予定。
+  - 0.1 s 以下の内部欠損のみ線形補間（fps に応じてフレーム数に換算）。長い欠損・端の欠損は補間しない。
+  - NaN で区切られた連続した有効区間ごとにフィルタし、0.2 s 未満の区間はフィルタせず NaN。
+    区間端から遮断周波数の1周期以内を端点フラグとして記録。
+  - フィルタ前に角度を連続化（unwrap）し、フィルタ後に ±180° に折り返す。
+  - 平滑化なし（`raw`）の角度と ROM も併せて保存する。
+- hammer の符号付き角度は、平滑化済みの手関節（`wrist_*_px_sm`）ではなく**非平滑化の手関節**（`wrist_*_px_raw`）
+  から算出するよう変更した（既存の 200 px 外れ値・`wrist_valid=0` は欠損扱い）。平滑化した点と生値の点を混ぜると
+  ROM が過大になるため（合成データで真の 50° に対し約 55° → 非平滑化で約 50°）。既存 `wrist_deg` は変更していない。
+- 孤立した角度の跳びの判定基準を 2000°/s から 600°/s に下げた（既存の 200 px 基準に掛からない 40 px 程度の跳びを
+  検出するため）。
+- サイクル内の有効フレーム率が 0.5 未満のサイクルは ROM を NaN とし、central5 は残りのサイクルで平均する
+  （使用サイクル数を記録）。
+- `WRIST_SIGNED_ANGLE_METHOD_VERSION` を `wrist_proj_signed_v2_2026-12` に更新。
+  `ANALYSIS_METHOD_VERSION`（`kinematics_v1.2`）は変更していない。
+
+### Added（2026-12-17: 符号付き投影角度の平滑化・方法D）
+- `apraxia_analysis/core/angle_filter.py`：フィルタ指定の解釈（`none` / `bw{次数}_{遮断}hz` /
+  `sg{次数}_{窓秒}s`）、短い欠損の補間、連続区間ごとのフィルタ、端点フラグ。
+- `wrist_signed_rom` CLI に `--primary_filter`（既定 `bw2_6hz`）と `--compare_filters`（例：
+  `bw2_8hz,sg2_0p15s`）を追加。6 Hz・8 Hz・Savitzky–Golay・平滑化なしを同じ出力で比較できる。
+- `analysis_info.json` に `wrist_signed_angle_settings`（平滑化方法、フィルタ次数、遮断周波数、実際の fps、
+  補間条件、区間の最小長など）を追加。`wrist_signed_summary.csv` にも同じ設定を記録。
+- `tools/smoothing_comparison/run_comparison.py`：平滑化方法の比較シミュレーション（乱数シード固定・再現可能）と
+  その結果（`results/conditions.json`・`results_long.csv`・`results.md`）。
+- `tests/test_angle_filter.py`（14件）：フィルタ指定、fps に応じた補間上限、端点・短い区間・欠損の多いサイクル、
+  hammer の非平滑化手関節の使用、跳びの検出、ノイズ下の ROM 精度。
+
+### Changed（2026-12-17: 符号付き投影角度の平滑化・方法D）
+- `wrist_signed_*.csv` の列名を `{method}_{filter}_…` 形式に変更（例：`wrist_proj_signed_raw_rom_deg`、
+  `wrist_proj_signed_bw2_6hz_rom_deg`）。v1 の移動平均による感度分析列（`*_rom_sm_deg`、`*_deg_sm`）は廃止。
+- `tests/test_wrist_signed_rom.py`：新しい列名に対応し、hammer を含む全タスクで真値（50°）に近いこと、
+  および `analysis_info.json` の平滑化設定を確認するテストを追加（26件）。
+- CI の構文チェックに `core/angle_filter.py` を追加。
+- `.gitignore`：合成データのシミュレーション結果（`tools/smoothing_comparison/results/*.csv`）のみ管理対象に含める
+  例外を追加（解析結果の CSV は引き続き除外）。
+
+### Notes（2026-12-17: 符号付き投影角度の平滑化・方法D）
+- 合成データ（60 fps、ROM 50°、ノイズ σ 2 px、1.32〜2.13 Hz）での ROM 誤差（bias）：
+  A（hammer 型）+6〜+18°、B +2.6〜+6.7°、C −2.4〜−7.7°、D（Butterworth 6 Hz）−0.5〜+0.7°（RMSE 0.8〜1.8°）。
+  鋭い折り返し（三角波）や 3 Hz 以上では 6 Hz でもやや過小評価する（三角波 2.13 Hz で約 −6°）。
+- 既存の解析ロジック、既存指標、既存CSVの列構成・値は変更していない（変更前後で既存CSVがバイト単位で一致することを確認）。
+
 ### Analysis（2026-12-17: 手関節の2次元符号付き投影角度とROM・試験的指標）
 - 手関節の**2次元符号付き投影角度**（atan2）と、それに基づくサイクルごとの ROM（最大 − 最小）を追加した。
   従来の `wrist_deg`（acos、0〜180°）が中間位をまたぐ運動で片側を失い ROM を過小評価する問題に対応する

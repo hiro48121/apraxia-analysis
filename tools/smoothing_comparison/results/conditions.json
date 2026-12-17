@@ -1,0 +1,54 @@
+{
+  "seed_base": 20261217,
+  "seed_rule": "SEED_BASE + 1000*condition_id + rep",
+  "reps": 20,
+  "fps": 60.0,
+  "scale_assumption": {
+    "forearm_px": 185.0,
+    "wrist_to_index_tip_px": 133.0,
+    "wrist_to_index_mcp_px": 67.0
+  },
+  "scale_note": "撮影距離2m・1080p 横長での概算（約740 px/m）",
+  "legacy_smoothing": {
+    "moving_average_s": 0.15,
+    "interp_max_gap_s": 0.1
+  },
+  "impl_params": {
+    "primary_filter": "bw2_6hz",
+    "compare_filters": [],
+    "max_gap_s": 0.1,
+    "min_segment_s": 0.2,
+    "min_cycle_valid_ratio": 0.5,
+    "short_vector_rel_min": 0.25,
+    "short_vector_abs_min_px": 2.0,
+    "spike_max_deg_per_s": 600.0
+  },
+  "healthy_mean_cycle_time_s": {
+    "hammer_pantomime": 0.76,
+    "hammer_demonstration": 0.738,
+    "hammer_tool_use": 0.732,
+    "byebye": 0.656,
+    "comehere": 0.609
+  },
+  "frequencies_hz": [
+    1.0,
+    1.32,
+    1.64,
+    2.13,
+    3.0
+  ],
+  "waveforms": [
+    "sin",
+    "tri"
+  ],
+  "center_deg": 5.0,
+  "n_cycles": 10,
+  "evaluation": "端の2サイクルを除く8サイクル。ROM=max−min（符号付き・±180°対応）、有効率<0.5 のサイクルは除外",
+  "noise_model": "各ランドマーク x,y に独立な正規ノイズ（フレーム間相関なし）",
+  "versions": {
+    "python": "3.12.10",
+    "numpy": "2.4.3",
+    "pandas": "3.0.1",
+    "scipy": "1.17.1"
+  }
+}

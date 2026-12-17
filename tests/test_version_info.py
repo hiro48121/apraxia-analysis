@@ -227,7 +227,7 @@ class _MainBase(unittest.TestCase):
         # （後処理そのものは tests/test_wrist_signed_rom.py で実タスクコードを通して検証）
         with mock.patch.object(sys, "argv", ["main", *self.args, *extra]), \
              mock.patch.object(main_mod, "_dispatch", fake), \
-             mock.patch.object(main_mod, "_run_wrist_signed", lambda *a: "skipped"), \
+             mock.patch.object(main_mod, "_run_wrist_signed", lambda *a: {"wrist_signed_angle_status": "skipped"}), \
              contextlib.redirect_stdout(buf):
             try:
                 rc = main_mod.main()

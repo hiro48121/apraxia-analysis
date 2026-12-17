@@ -68,7 +68,9 @@ def _frames(theta_deg, task="byebye", **kw) -> pd.DataFrame:
                        "index_x_px": p["D"][0], "index_y_px": p["D"][1]})
     wx, wy = p["W"]
     if task == "hammer":
-        df["wrist_x_px_sm"], df["wrist_y_px_sm"] = wx, wy
+        df["wrist_x_px_sm"], df["wrist_y_px_sm"] = wx, wy     # 既存 wrist_deg 用（照合 QC）
+        df["wrist_x_px_raw"], df["wrist_y_px_raw"] = wx, wy   # 符号付き角度用（非平滑化）
+        df["wrist_valid"], df["outlier_flag"] = 1, 0
     else:
         df["wrist_x_px"], df["wrist_y_px"] = wx, wy
         df["hand_wrist_x_px"], df["hand_wrist_y_px"] = wx, wy
@@ -147,10 +149,10 @@ class TestROMExamples(unittest.TestCase):
             for (a, b), rom in self.CASES:
                 with self.subTest(task=task, a=a, b=b):
                     c, _ = _rom(_sweep(a, b), task=task)
-                    self.assertAlmostEqual(c["wrist_proj_signed_rom_deg"], rom, places=6)
-                    self.assertAlmostEqual(c["wrist_proj_signed_max_deg"], max(a, b), places=6)
-                    self.assertAlmostEqual(c["wrist_proj_signed_min_deg"], min(a, b), places=6)
-                    self.assertEqual(c["wrist_proj_signed_crosses_zero"], int(min(a, b) < 0 < max(a, b)))
+                    self.assertAlmostEqual(c["wrist_proj_signed_raw_rom_deg"], rom, places=6)
+                    self.assertAlmostEqual(c["wrist_proj_signed_raw_max_deg"], max(a, b), places=6)
+                    self.assertAlmostEqual(c["wrist_proj_signed_raw_min_deg"], min(a, b), places=6)
+                    self.assertEqual(c["wrist_proj_signed_raw_crosses_zero"], int(min(a, b) < 0 < max(a, b)))
 
     def test_unsigned_comparison(self):
         """符号導入前（180 − |θ|）では中間位をまたぐと小さい側が失われる。"""
@@ -162,12 +164,12 @@ class TestROMExamples(unittest.TestCase):
 
     def test_hand_mcp_method(self):
         c, _ = _rom(_sweep(-30, 20), task="comehere")
-        self.assertAlmostEqual(c["wrist_proj_signed_hand_rom_deg"], 50.0, places=6)
+        self.assertAlmostEqual(c["wrist_proj_signed_hand_raw_rom_deg"], 50.0, places=6)
 
     def test_forearm_direction_does_not_matter(self):
         for d in (0, 45, 90, 180, 270):
             c, _ = _rom(_sweep(-30, 20), forearm_dir_deg=d)
-            self.assertAlmostEqual(c["wrist_proj_signed_rom_deg"], 50.0, places=6)
+            self.assertAlmostEqual(c["wrist_proj_signed_raw_rom_deg"], 50.0, places=6)
 
 
 class TestMirror(unittest.TestCase):
@@ -177,15 +179,15 @@ class TestMirror(unittest.TestCase):
         base, _ = _rom(th, side="Left")
         mir_same, _ = _rom(th, side="Left", mirror=True)
         mir_flip, _ = _rom(th, side="Right", mirror=True)
-        self.assertAlmostEqual(mir_same["wrist_proj_signed_rom_deg"], 50.0, places=6)
-        self.assertAlmostEqual(mir_flip["wrist_proj_signed_rom_deg"], 50.0, places=6)
+        self.assertAlmostEqual(mir_same["wrist_proj_signed_raw_rom_deg"], 50.0, places=6)
+        self.assertAlmostEqual(mir_flip["wrist_proj_signed_raw_rom_deg"], 50.0, places=6)
         # 左右反転 + side 反転で最大・最小（符号）も一致
         for k in ("max_deg", "min_deg", "mean_deg"):
-            self.assertAlmostEqual(mir_flip[f"wrist_proj_signed_{k}"], base[f"wrist_proj_signed_{k}"],
+            self.assertAlmostEqual(mir_flip[f"wrist_proj_signed_raw_{k}"], base[f"wrist_proj_signed_raw_{k}"],
                                    places=6)
         # 左右反転のみでは符号が入れ替わる
-        self.assertAlmostEqual(mir_same["wrist_proj_signed_max_deg"], 30.0, places=6)
-        self.assertAlmostEqual(mir_same["wrist_proj_signed_min_deg"], -20.0, places=6)
+        self.assertAlmostEqual(mir_same["wrist_proj_signed_raw_max_deg"], 30.0, places=6)
+        self.assertAlmostEqual(mir_same["wrist_proj_signed_raw_min_deg"], -20.0, places=6)
 
 
 class TestRobustness(unittest.TestCase):
@@ -195,16 +197,16 @@ class TestRobustness(unittest.TestCase):
         fr = _frames(th)
         fr.loc[5:12, "index_x_px"] = np.nan             # 欠損区間（最小値付近ではない）
         _, c, s = wsr.compute_wrist_signed(fr, _one_cycle(len(fr)), task="byebye", side="Left", fps=FPS)
-        self.assertAlmostEqual(c.iloc[0]["wrist_proj_signed_rom_deg"], 50.0, places=6)
-        self.assertEqual(int(c.iloc[0]["wrist_proj_signed_n_valid"]), len(th) - 8)
+        self.assertAlmostEqual(c.iloc[0]["wrist_proj_signed_raw_rom_deg"], 50.0, places=6)
+        self.assertEqual(int(c.iloc[0]["wrist_proj_signed_raw_n_valid"]), len(th) - 8)
         self.assertEqual(s["qc_wrist_proj_signed_n_missing"], 8)
 
     def test_all_missing_gives_nan(self):
         fr = _frames(_sweep(-30, 20))
         fr["index_x_px"] = np.nan
         _, c, s = wsr.compute_wrist_signed(fr, _one_cycle(len(fr)), task="byebye", side="Left", fps=FPS)
-        self.assertTrue(np.isnan(c.iloc[0]["wrist_proj_signed_rom_deg"]))
-        self.assertEqual(int(c.iloc[0]["wrist_proj_signed_n_valid"]), 0)
+        self.assertTrue(np.isnan(c.iloc[0]["wrist_proj_signed_raw_rom_deg"]))
+        self.assertEqual(int(c.iloc[0]["wrist_proj_signed_raw_n_valid"]), 0)
 
     def test_spike_is_excluded(self):
         th = _sweep(-30, 20)
@@ -213,7 +215,7 @@ class TestRobustness(unittest.TestCase):
         f, c, s = wsr.compute_wrist_signed(fr, _one_cycle(len(fr)), task="byebye", side="Left", fps=FPS)
         self.assertEqual(f.loc[10, "wrist_proj_signed_invalid_reason"], "spike")
         self.assertEqual(s["qc_wrist_proj_signed_n_spike"], 1)
-        self.assertAlmostEqual(c.iloc[0]["wrist_proj_signed_rom_deg"], 50.0, places=6)
+        self.assertAlmostEqual(c.iloc[0]["wrist_proj_signed_raw_rom_deg"], 50.0, places=6)
 
     def test_short_vector_is_excluded(self):
         th = _sweep(-30, 20)
@@ -222,16 +224,17 @@ class TestRobustness(unittest.TestCase):
         fr.loc[7, "index_y_px"] = fr.loc[7, "wrist_y_px"]
         f, c, s = wsr.compute_wrist_signed(fr, _one_cycle(len(fr)), task="byebye", side="Left", fps=FPS)
         self.assertEqual(f.loc[7, "wrist_proj_signed_invalid_reason"], "short_vector")
-        self.assertAlmostEqual(c.iloc[0]["wrist_proj_signed_rom_deg"], 50.0, places=6)
+        self.assertAlmostEqual(c.iloc[0]["wrist_proj_signed_raw_rom_deg"], 50.0, places=6)
 
     def test_pm180_discontinuity(self):
         """±180° をまたぐ連続な動き（170°→−170°）を 340° ではなく 20° と評価する。"""
         th = sa.wrap_deg(_sweep(170, 190))
         self.assertTrue((th < 0).any() and (th > 0).any())
         c, s = _rom(th)
-        self.assertAlmostEqual(c["wrist_proj_signed_rom_deg"], 20.0, places=6)
-        self.assertEqual(c["wrist_proj_signed_crossed_pm180"], 1)
-        self.assertLess(c["wrist_proj_signed_rom_sm_deg"], 21.0)
+        self.assertAlmostEqual(c["wrist_proj_signed_raw_rom_deg"], 20.0, places=6)
+        self.assertEqual(c["wrist_proj_signed_raw_crossed_pm180"], 1)
+        self.assertAlmostEqual(c["wrist_proj_signed_bw2_6hz_rom_deg"], 20.0, delta=1.0)
+        self.assertEqual(c["wrist_proj_signed_bw2_6hz_crossed_pm180"], 1)
         self.assertEqual(s["qc_wrist_proj_signed_n_spike"], 0)
         self.assertGreater(s["qc_wrist_proj_signed_n_abs_gt150"], 0)
 
@@ -242,9 +245,6 @@ class TestRobustness(unittest.TestCase):
         y = sa.smooth_angle_deg(x, 3)
         self.assertTrue(np.isnan(y[5]))
         np.testing.assert_allclose(y[np.isfinite(y)], 10.0)
-        # 平滑化は振幅を小さくする方向にのみ働く
-        c, _ = _rom(_sweep(-30, 20))
-        self.assertLessEqual(c["wrist_proj_signed_rom_sm_deg"], c["wrist_proj_signed_rom_deg"] + 1e-9)
 
 
 class TestCentral5(unittest.TestCase):
@@ -259,18 +259,18 @@ class TestCentral5(unittest.TestCase):
         cyc = cyc.sample(frac=1.0, random_state=0)       # 並び順に依存しないこと
         _, c, s = wsr.compute_wrist_signed(fr, cyc, task="byebye", side="Left", fps=FPS)
         self.assertEqual(s["central5_available"], 1)
-        self.assertAlmostEqual(s["wrist_proj_signed_rom_deg_mean_central5"], np.mean([40, 50, 60, 70, 80]),
+        self.assertAlmostEqual(s["wrist_proj_signed_raw_rom_deg_mean_central5"], np.mean([40, 50, 60, 70, 80]),
                                places=6)
-        self.assertAlmostEqual(s["wrist_proj_signed_rom_deg_sd_central5"],
+        self.assertAlmostEqual(s["wrist_proj_signed_raw_rom_deg_sd_central5"],
                                np.std([40, 50, 60, 70, 80], ddof=1), places=6)
-        self.assertAlmostEqual(s["wrist_proj_signed_rom_deg_mean_all"], np.mean(roms), places=6)
+        self.assertAlmostEqual(s["wrist_proj_signed_raw_rom_deg_mean_all"], np.mean(roms), places=6)
 
     def test_no_cycles(self):
         fr = _frames(_sweep(0, 30))
         _, c, s = wsr.compute_wrist_signed(fr, pd.DataFrame(), task="byebye", side="Left", fps=FPS)
         self.assertEqual(s["n_cycles_detected"], 0)
         self.assertEqual(s["central5_available"], 0)
-        self.assertTrue(np.isnan(s["wrist_proj_signed_rom_deg_mean_central5"]))
+        self.assertTrue(np.isnan(s["wrist_proj_signed_raw_rom_deg_mean_central5"]))
 
 
 class TestTrialFolderAndCLI(unittest.TestCase):
@@ -307,7 +307,7 @@ class TestTrialFolderAndCLI(unittest.TestCase):
         self.assertLess(s["qc_legacy_frame_max_abs_diff_deg"], 1e-9)
         self.assertLess(s["qc_legacy_cycle_max_abs_diff_deg"], 1e-9)
         self.assertEqual(s["source_frames_sha256"], before["frames.csv"])
-        self.assertAlmostEqual(r["summary"]["wrist_proj_signed_rom_deg_mean_all"], 50.0, places=6)
+        self.assertAlmostEqual(r["summary"]["wrist_proj_signed_raw_rom_deg_mean_all"], 50.0, places=6)
 
     def test_refuses_in_place_and_overwrite(self):
         with self.assertRaises(ValueError):
@@ -379,18 +379,39 @@ class TestRealTaskPipeline(unittest.TestCase):
                 self.assertAlmostEqual(s["wrist_deg_range_existing_mean_central5"], existing, places=9)
                 # 符号付きは中間位をまたぐ 50° を捉え、非符号は過小評価する
                 self.assertLess(s["wrist_unsigned_rom_deg_same_frames_mean_central5"], 35.0)
-                self.assertGreater(s["wrist_proj_signed_rom_deg_mean_central5"], 45.0)
+                self.assertGreater(s["wrist_proj_signed_raw_rom_deg_mean_central5"], 45.0)
                 info = json.loads((out / vi.ANALYSIS_INFO_FILENAME).read_text(encoding="utf-8"))
                 self.assertEqual(info["wrist_signed_angle_status"], "completed")
                 self.assertEqual(info["wrist_signed_angle_method_version"],
                                  vi.WRIST_SIGNED_ANGLE_METHOD_VERSION)
                 self.assertIsNotNone(info["outputs"][wsr.SUMMARY_OUT]["sha256"])
 
-    def test_gesture_tasks_close_to_truth(self):
-        for task in ("byebye", "comehere"):
+    def test_all_tasks_close_to_truth(self):
+        """非平滑化座標 → 角度 → 角度を平滑化（hammer も平滑化済み手関節を使わない）。"""
+        for task in ("hammer", "byebye", "comehere"):
             s = pd.read_csv(self.results[task][0] / wsr.SUMMARY_OUT).iloc[0]
-            self.assertAlmostEqual(s["wrist_proj_signed_rom_deg_mean_central5"], 50.0, delta=1.5)
-            self.assertAlmostEqual(s["wrist_proj_signed_hand_rom_deg_mean_central5"], 50.0, delta=1.5)
+            for k in ("raw", "bw2_6hz"):
+                with self.subTest(task=task, filter=k):
+                    self.assertAlmostEqual(s[f"wrist_proj_signed_{k}_rom_deg_mean_central5"], 50.0,
+                                           delta=1.5)
+                    if task != "hammer":
+                        self.assertAlmostEqual(s[f"wrist_proj_signed_hand_{k}_rom_deg_mean_central5"],
+                                               50.0, delta=1.5)
+
+    def test_filter_settings_in_analysis_info(self):
+        for task, (out, _) in self.results.items():
+            info = json.loads((out / vi.ANALYSIS_INFO_FILENAME).read_text(encoding="utf-8"))
+            st = info["wrist_signed_angle_settings"]
+            with self.subTest(task=task):
+                self.assertEqual(st["primary_filter"], "bw2_6hz")
+                self.assertEqual(st["primary_filter_kind"], "butterworth")
+                self.assertEqual(st["primary_filter_order"], 2)
+                self.assertEqual(st["primary_filter_cutoff_hz"], 6.0)
+                self.assertTrue(st["primary_filter_zero_phase"])
+                self.assertEqual(st["fps"], syn.FPS)
+                self.assertEqual(st["interp_max_gap_s"], 0.1)
+                self.assertEqual(st["interp_max_gap_frames"], 6)
+                self.assertEqual(st["smoothing_approach"], "angle_then_filter (method D)")
 
     def test_existing_csv_columns_unchanged(self):
         """新しい列は既存CSVに追加されない。"""

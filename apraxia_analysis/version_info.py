@@ -53,7 +53,7 @@ ANALYSIS_METHOD_VERSION = "kinematics_v1.2"
 ONSET_METHOD_VERSION = "onset_v2_2026-07_cue3s"
 # 手関節の2次元符号付き投影角度（wrist_signed_rom.py）。別ファイル出力の試験的指標のため、
 # 既存指標の算出方法を表す ANALYSIS_METHOD_VERSION とは独立して管理する。
-WRIST_SIGNED_ANGLE_METHOD_VERSION = "wrist_proj_signed_v1_2026-12"
+WRIST_SIGNED_ANGLE_METHOD_VERSION = "wrist_proj_signed_v2_2026-12"
 METADATA_SCHEMA_VERSION = "3"
 
 UNKNOWN = "unknown"
