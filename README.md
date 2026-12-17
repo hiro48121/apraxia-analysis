@@ -31,6 +31,9 @@
             ├── waveform_*.png
             ├── analysis_info.json            ← v1.3-dev〜 解析情報（最新）
             ├── analysis_info_history.jsonl   ← v1.3-dev〜 解析情報（全履歴）
+            ├── wrist_signed_frames.csv       ← v1.3-dev〜 手関節の符号付き投影角度（試験的）
+            ├── wrist_signed_cycles.csv       ←   同 サイクル単位
+            ├── wrist_signed_summary.csv      ←   同 集計
             └── overlay_*.mp4   ← オーバーレイ動画作成時のみ生成
 ```
 
@@ -41,6 +44,7 @@
 | `summary.csv` | 試行全体のサマリ指標（周期・CV・ROM 等） |
 | `waveform_*.png` | 変位波形グラフ（hammer：手首、byebye/comehere：示指） |
 | `overlay_*.mp4` | 骨格ランドマークを重畳したオーバーレイ動画 |
+| `wrist_signed_*.csv` | 手関節の2次元符号付き投影角度とROM（試験的指標。「手関節の2次元符号付き投影角度と ROM」節参照） |
 | `analysis_info.json` / `analysis_info_history.jsonl` | 解析情報（バージョン・コミット・日時・環境等。「バージョン管理」節の「解析情報の記録」参照） |
 
 ---
@@ -609,6 +613,103 @@ Do not change:
 * cycle detection logic
 * GUI behavior
 * existing output structure
+
+---
+
+## 手関節の2次元符号付き投影角度と ROM（v1.3-dev〜・試験的指標）
+
+従来の `wrist_deg`（acos による 0〜180° の非符号角）は、中間位（一直線）を境に角度が折り返すため、
+中間位をまたぐ運動では片側の運動が失われ ROM を過小評価する（例：−20°〜+30° の運動は
+従来法で 30°、符号付きでは 50°）。そこで atan2 による**符号付きの 2 次元投影角度**を追加した。
+**従来の `wrist_deg`・`wrist_deg_range`・`wrist_rom` 等は変更せず、結果は別ファイルに出力する。**
+
+> **重要：これは画像上の 2 次元投影角度であり、解剖学的な掌屈・背屈角度や橈屈・尺屈角度ではない。**
+> 研究上は「手関節の2次元投影角度（符号付き）」として扱い、掌屈・背屈と記載しないこと。
+
+### 算出方法
+
+```
+u = 手関節 − 肘（前腕ベクトル）      v = 遠位点 − 手関節（手部ベクトル）
+θ = atan2(u × v, u · v)            u × v = ux·vy − uy·vx      （単位：度、範囲 −180°〜180°）
+1サイクルの ROM = max(θ) − min(θ)   （サイクル範囲は既存 cycles.csv と同一）
+```
+
+- θ = 0°：画像上で手部が前腕の延長線上にある（**画像上の**中間位）。
+- 画像座標は y 軸が下向きのため、y を反転して計算する。`side=Left` では**画面上の反時計回りが正**、
+  `side=Right` では鏡像として**時計回りが正**（左右の鏡像動作で符号が一致する）。
+- 既存の角度との関係：`wrist_deg = 180 − |θ|`（同じランドマークなら数学的に一致。出力の QC 列で確認できる）。
+
+| method（列名の接頭辞） | 対象 | 前腕ベクトル u | 手部ベクトル v |
+|---|---|---|---|
+| `wrist_proj_signed` | 全タスク | 既存 `wrist_deg` と同じ：hammer は 肘→手関節（平滑化済み）、byebye/comehere は 肘→手関節（Pose） | 既存と同じ：hammer は Pose 示指（19/20）、byebye/comehere は Hand 示指先端（欠損時 Pose 示指） |
+| `wrist_proj_signed_hand` | byebye / comehere | 肘→手関節（Pose） | Hand 手関節（0）→ 示指MCP（5）（指先を使わないため手指屈伸の影響を受けない） |
+
+### 前処理・例外処理
+
+| 項目 | 処理 |
+|---|---|
+| 欠損 | いずれかの点が欠損したフレームは NaN（`invalid_reason=missing`） |
+| ベクトル長が極端に短い | u または v の長さが試行内中央値の 25% 未満、または 2 px 未満のフレームは NaN（`short_vector`。向きが不安定なため） |
+| 異常値 | 前後の有効フレームの両方から 2000°/s を超えて逆向きに跳ぶ孤立フレームは NaN（`spike`。追跡エラー） |
+| ±180° の不連続 | 角度差は折り返して評価し、サイクル内は円周平均を中心に展開して max − min を取る（170°→−170° は 20° と評価）。生理的範囲では単純な max − min と同じ |
+| 平滑化 | 主指標（`*_rom_deg`）は平滑化なし（既存 `wrist_deg` と同じ入力。符号導入の効果だけを比較できるようにするため）。感度分析用に、角度を連続化してから移動平均した `*_rom_sm_deg` も出力する（窓：hammer 0.15 s、byebye/comehere 0.10 s。各タスク既存の平滑化設定に合わせた） |
+| 有効フレーム不足 | サイクル内の有効フレームが 2 未満なら NaN。`*_valid_ratio` を確認すること |
+
+### 出力ファイル（各試行フォルダ、既存CSVとは別）
+
+| ファイル | 主な列（`{m}` = `wrist_proj_signed` または `wrist_proj_signed_hand`） | 単位 |
+|---|---|---|
+| `wrist_signed_frames.csv` | `{m}_deg`（フレームごとの角度）、`{m}_deg_sm`、`{m}_valid`、`{m}_invalid_reason`、`{m}_u_len_px`、`{m}_v_len_px`、`wrist_unsigned_deg_recomputed` | 度 / px |
+| `wrist_signed_cycles.csv` | `{m}_rom_deg`（ROM）、`{m}_max_deg`、`{m}_min_deg`、`{m}_mean_deg`、`{m}_rom_sm_deg`、`{m}_crosses_zero`、`{m}_crossed_pm180`、`{m}_n_valid`、`{m}_valid_ratio`、比較用 `wrist_unsigned_rom_deg_same_frames`（同じ有効フレームでの従来法）、`wrist_deg_range_existing`（既存値の写し） | 度 |
+| `wrist_signed_summary.csv` | `{m}_{rom,max,min,mean,rom_sm}_deg_mean_central5` / `_sd_central5` / `_mean_all`、`wrist_unsigned_rom_deg_same_frames_mean_central5`、QC 列、`wrist_signed_method_version`、`source_frames_sha256` 等 | 度 |
+
+- central5 は既存と同じ定義（全検出サイクルを時間順に並べた第4〜第8サイクル。既存の `compute_central5_stats` を使用）。
+- 研究用の統一変数名（案）：`wrist_rom_signed2d` = `wrist_proj_signed_rom_deg_mean_central5`、
+  `wrist_rom_signed2d_hand` = `wrist_proj_signed_hand_rom_deg_mean_central5`（byebye/comehere）。
+  `_mean_deg` は**角度の平均**であり ROM の平均ではない（`wrist_rom_mean` と同じ）。
+- QC 列：`qc_legacy_frame_max_abs_diff_deg`（既存 `wrist_deg` との差。≈0 なら同一ランドマーク）、
+  `qc_legacy_cycle_max_abs_diff_deg`（既存 `wrist_deg_range` との差）、
+  `qc_central5_existing_abs_diff_deg`（既存 summary の `wrist_deg_range_mean_central5` との差）、
+  `qc_{m}_n_missing / n_short_vector / n_spike`、`qc_{m}_n_abs_gt150`（±180° 付近のフレーム数）。
+
+### 算出のタイミングと既存結果への適用
+
+- v1.3-dev 以降の解析では、解析の正常終了後に自動で算出する（GUI・CLI共通）。失敗しても既存の解析結果CSVは
+  保持され、警告のみ表示する。状態は `analysis_info.json` の `wrist_signed_angle_status` に記録される。
+- **既存の解析結果フォルダ（v1.2 で作成したものを含む）にも、MediaPipe を再実行せずに適用できる**。
+  入力フォルダには一切書き込まず、別の出力先に保存する（入力と同じ場所・入力の内側への出力は拒否する）。
+
+```bash
+# 1試行
+python -m apraxia_analysis.wrist_signed_rom --in_dir <試行フォルダ> --out_dir <出力先>
+# 結果フォルダ全体（相対構成を出力先に再現）
+python -m apraxia_analysis.wrist_signed_rom --in_root <結果ルート> --out_root <出力ルート>
+```
+
+### 解釈上の注意
+
+1. **2次元投影であること**：運動面がカメラの画像面から傾くほど角度は小さく写る（真の ROM 50° の運動が、
+   面の傾き 45° で約 37°、60° で約 26°）。角度の大きさは撮影方向・前腕の肢位に依存する。
+2. **何の運動が写るかは課題と撮影方向で異なる**（左上肢・座位・左側方または正面撮影の場合の理論上の目安。
+   実データでの確認が必要）：
+   - 左側方撮影：前腕回内位（手掌下向き）や、前腕を立てて手掌を前方へ向けた肢位では、掌屈・背屈が主に画像面内に写り、
+     `side=Left` の定義では掌屈方向が正になると見込まれる。一方、前腕中間位（母指が上）で道具を握る hammer では、
+     画像面内の動きは主に橈屈・尺屈である。
+   - 正面撮影：掌屈・背屈はカメラ方向の動きとなり写りにくく、画像面内の動きは主に橈屈・尺屈や前腕の回旋に由来する。
+   - したがって、**同じ指標でも撮影方向が異なる試行どうしを直接比較しない**こと。撮影方向を試行ごとに記録しておくこと。
+3. **既存ランドマークの限界**：
+   - byebye / comehere の `wrist_proj_signed` は遠位点が示指の指先のため、手指の屈伸（MP・PIP・DIP）が混入する。
+     比較用の `wrist_proj_signed_hand`（示指MCP）と併せて確認すること。
+   - hammer は既存と同じく「平滑化済みの手関節」と「平滑化なしの肘・示指」を組み合わせているため、
+     平滑化の遅れによって角度の振幅が大きく出ることがある（合成データの検証では真の ROM 50° に対し約 55°。
+     手関節も平滑化なしにすると約 50°）。この偏りは既存の `wrist_deg` にも同様に含まれる。
+   - hammer の遠位点（Pose 示指）は Hand モデルより粗く、道具の把持で指が隠れると不安定になりやすい。
+4. **ROM（max − min）はノイズに敏感**：1フレームの誤差でも ROM が大きくなる。`*_rom_sm_deg` との差、
+   `*_valid_ratio`、QC 列を確認すること。
+5. 前面カメラ（自撮り）など**左右反転された動画**では符号が逆になる（ROM は変わらない）。
+6. 本指標は試験的指標であり、既存の運動学的指標の算出方法（`ANALYSIS_METHOD_VERSION = kinematics_v1.2`）は
+   変更していない。本指標の算出方法は `WRIST_SIGNED_ANGLE_METHOD_VERSION`（現在 `wrist_proj_signed_v1_2026-12`）
+   で別に管理する。検証後に正式指標とする場合は `ANALYSIS_METHOD_VERSION` の更新を検討する。
 
 ---
 

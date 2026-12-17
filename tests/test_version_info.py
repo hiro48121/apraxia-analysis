@@ -223,8 +223,11 @@ class _MainBase(unittest.TestCase):
 
     def run_main(self, fake, extra=()):
         buf = io.StringIO()
+        # ダミーCSVでは手関節角度を算出できないため、ここでは後処理を置き換える
+        # （後処理そのものは tests/test_wrist_signed_rom.py で実タスクコードを通して検証）
         with mock.patch.object(sys, "argv", ["main", *self.args, *extra]), \
              mock.patch.object(main_mod, "_dispatch", fake), \
+             mock.patch.object(main_mod, "_run_wrist_signed", lambda *a: "skipped"), \
              contextlib.redirect_stdout(buf):
             try:
                 rc = main_mod.main()

@@ -47,4 +47,6 @@ jobs:
           python -m py_compile apraxia_analysis/tasks/comehere.py
           python -m py_compile apraxia_analysis/version_info.py
           python -m py_compile apraxia_analysis/main.py
+          python -m py_compile apraxia_analysis/core/signed_angle.py
+          python -m py_compile apraxia_analysis/wrist_signed_rom.py
           Write-Host "syntax check OK"

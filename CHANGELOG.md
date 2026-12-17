@@ -7,6 +7,53 @@
 
 ## [Unreleased]
 
+### Analysis（2026-12-17: 手関節の2次元符号付き投影角度とROM・試験的指標）
+- 手関節の**2次元符号付き投影角度**（atan2）と、それに基づくサイクルごとの ROM（最大 − 最小）を追加した。
+  従来の `wrist_deg`（acos、0〜180°）が中間位をまたぐ運動で片側を失い ROM を過小評価する問題に対応する
+  （例：−20°〜+30° の運動は従来法 30°、符号付き 50°）。
+  - 算出式：u = 手関節 − 肘、v = 遠位点 − 手関節、θ = atan2(u×v, u·v)。y 軸を上向きに反転して計算し、
+    `side=Left` は画面上の反時計回りを正、`side=Right` は鏡像として時計回りを正とする。
+    既存との関係は `wrist_deg = 180 − |θ|`。
+  - `wrist_proj_signed`：既存 `wrist_deg` と同じランドマーク（全タスク）。符号導入の効果だけを比較できる。
+  - `wrist_proj_signed_hand`：比較用（byebye/comehere）。Hand 手関節 → 示指MCP を手部ベクトルとし、
+    手指屈伸の影響を除く。
+  - 出力：フレームごとの角度、サイクルごとの ROM・最大・最小・平均角度（平滑化版 ROM も）、
+    central5（既存と同一定義）と全サイクル平均、QC 列。
+  - 欠損・極端に短いベクトル（中央値の25%未満または2px未満）・孤立した角度の跳び（2000°/s超）は NaN とし、
+    理由を記録する。±180° の不連続はサイクル内で円周平均を中心に展開して処理する。
+  - **2次元投影角度であり、解剖学的な掌屈・背屈・橈屈・尺屈ではない**（README に解釈上の注意を記載）。
+- 算出方法のバージョン `WRIST_SIGNED_ANGLE_METHOD_VERSION = "wrist_proj_signed_v1_2026-12"` を
+  `version_info.py` に追加し、`analysis_info.json` と `wrist_signed_summary.csv` に記録する。
+  試験的指標で既存指標は変わらないため、`ANALYSIS_METHOD_VERSION`（`kinematics_v1.2`）は更新していない。
+
+### Added（2026-12-17: 手関節の2次元符号付き投影角度とROM）
+- `apraxia_analysis/core/signed_angle.py`：符号付き角度・折り返し・短ベクトル判定・跳び検出・
+  連続化しての平滑化・円周平均を中心にした区間統計。
+- `apraxia_analysis/wrist_signed_rom.py`：frames.csv / cycles.csv / summary.csv（読み取りのみ）から算出し、
+  `wrist_signed_frames.csv` / `wrist_signed_cycles.csv` / `wrist_signed_summary.csv` に出力する。
+  - v1.3-dev の解析では、正常終了後に `main.py` から自動で算出（失敗しても既存CSVは保持し警告のみ）。
+  - 既存の解析結果にも MediaPipe を再実行せず適用できる CLI
+    （`python -m apraxia_analysis.wrist_signed_rom --in_dir … --out_dir …` / `--in_root … --out_root …`）。
+    入力フォルダへの書き込み、入力と同じ場所・内側への出力、既存出力の上書き（`--overwrite` なし）は拒否する。
+- `tests/test_wrist_signed_rom.py`（25件）と合成ランドマーク生成 `tests/_synthetic_landmarks.py` を追加。
+  MediaPipe の抽出関数のみを合成ランドマークに置き換え、実際のタスク処理コードを通した検証を含む。
+
+### Changed（2026-12-17: 手関節の2次元符号付き投影角度とROM）
+- `analysis_info.json`（schema 3）：`wrist_signed_angle_method_version` と `wrist_signed_angle_status` を追加し、
+  `outputs` に `wrist_signed_*.csv` の SHA-256 を追加。
+- `tests/test_version_info.py`：ダミーCSVを使うテストでは手関節角度の後処理を置き換えるよう変更。
+
+### Notes（2026-12-17: 手関節の2次元符号付き投影角度とROM）
+- 既存の解析ロジック（`core/math_utils.py`・`tasks/`）、既存指標、既存CSVの列構成・値は変更していない。
+  合成ランドマークを実際のタスク処理コードに通し、変更前（63e9f44）と変更後で
+  frames/cycles/summary.csv（3タスク計9ファイル、各9サイクル検出）がバイト単位で一致することを確認した。
+- 同じランドマークで算出した比較列は、既存の `wrist_deg`・`wrist_deg_range`・`wrist_deg_range_mean_central5`
+  と 1e-9° 未満の差で一致した（同一ランドマーク・同一サイクル範囲であることの確認）。
+- 既知の事項：hammer の既存ランドマークは「平滑化済み手関節」と「平滑化なしの肘・示指」の組み合わせのため、
+  平滑化の遅れで角度振幅が大きく出る（合成データで真の ROM 50° に対し約 55°、手関節も平滑化なしで約 50°）。
+  既存 `wrist_deg` にも同様に含まれる。比較のため既存と同じ組み合わせを維持した。
+- 3次元座標による掌屈・背屈、橈屈・尺屈の識別は実装していない。
+
 ### Added（2026-12-17: バージョン情報・解析メタデータの記録）
 - `apraxia_analysis/version_info.py` を新設し、以下を一元管理するようにした。
   - `APP_VERSION = "1.3.0-dev"`（画面表示 `v1.3-dev`）

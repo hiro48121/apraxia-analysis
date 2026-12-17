@@ -51,7 +51,10 @@ APP_VERSION = "1.3.0-dev"
 APP_DISPLAY_VERSION = "v1.3-dev"
 ANALYSIS_METHOD_VERSION = "kinematics_v1.2"
 ONSET_METHOD_VERSION = "onset_v2_2026-07_cue3s"
-METADATA_SCHEMA_VERSION = "2"
+# 手関節の2次元符号付き投影角度（wrist_signed_rom.py）。別ファイル出力の試験的指標のため、
+# 既存指標の算出方法を表す ANALYSIS_METHOD_VERSION とは独立して管理する。
+WRIST_SIGNED_ANGLE_METHOD_VERSION = "wrist_proj_signed_v1_2026-12"
+METADATA_SCHEMA_VERSION = "3"
 
 UNKNOWN = "unknown"
 REDACTED = "<redacted>"
@@ -82,7 +85,9 @@ _PACKAGE_CANDIDATES: Dict[str, List[str]] = {
 }
 
 # 解析結果として SHA-256 を記録する出力ファイル
-OUTPUT_FILES_TO_HASH = ("frames.csv", "cycles.csv", "summary.csv")
+OUTPUT_FILES_TO_HASH = ("frames.csv", "cycles.csv", "summary.csv",
+                        "wrist_signed_frames.csv", "wrist_signed_cycles.csv",
+                        "wrist_signed_summary.csv")
 
 # 記録を許可する値の形式（これに合わない値は <redacted> にする）
 _SAFE_VALUE_RE = re.compile(r"^[A-Za-z0-9_.+-]{0,40}$")
@@ -317,6 +322,7 @@ def get_version_summary() -> Dict[str, str]:
         "app_display_version": APP_DISPLAY_VERSION,
         "analysis_method_version": ANALYSIS_METHOD_VERSION,
         "onset_method_version": ONSET_METHOD_VERSION,
+        "wrist_signed_angle_method_version": WRIST_SIGNED_ANGLE_METHOD_VERSION,
     }
 
 
@@ -414,11 +420,12 @@ def build_running_record(
 
 
 def finalize_record(record: Dict[str, Any], *, status: str, out_dir: Path | str,
-                    duration_s: Optional[float], error_type: Optional[str] = None
-                    ) -> Dict[str, Any]:
+                    duration_s: Optional[float], error_type: Optional[str] = None,
+                    extra: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """running の記録を completed / failed に更新した新しい dict を返す。"""
     assert status in (STATUS_COMPLETED, STATUS_FAILED)
     rec = dict(record)
+    rec.update(extra or {})
     rec["status"] = status
     rec["analysis_finished_at"] = now_iso()
     rec["duration_s"] = duration_s
